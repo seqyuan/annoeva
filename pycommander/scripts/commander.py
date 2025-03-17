@@ -11,6 +11,7 @@ import click
 import warnings
 warnings.filterwarnings("ignore")
 from pycommander.db import cron, addproject, rerun, stat, dele
+import os
 
 
 @click.group()
@@ -60,11 +61,18 @@ def dele_cli(projectid):
               help="Parameter can be 1 or 2. \
               1: check and update the AutoFlow database \
               2: clear the month ago finished or failed project")
+              
 def cron_cli(mode):
     cron(mode)
 
 
 
 if __name__ == '__main__':
+    os.makedirs(os.path.expanduser('~/.pycommander'), exist_ok=True)
+    dbpath = '~/.pycommander/projects.db'
+    tbj = SQLiteDB(dbpath=dbpath)
+    tbj.crt_tb_sql()
+    #if int(oct(os.stat(dbpath).st_mode)[-3:]) != 777:os.system('chmod 777 {}'.format(dbpath))#为了避免自动目录添加时权限问题导致流水线的插入报错
+    
     main()
 
