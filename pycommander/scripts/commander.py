@@ -10,8 +10,8 @@ import click
 #import yaml
 import warnings
 warnings.filterwarnings("ignore")
-from pycommander.db import addproject, stat, dele
-from pycommander.project import rerun, cron
+from pycommander.db import cron, addproject, rerun, stat, dele
+
 
 @click.group()
 def main():

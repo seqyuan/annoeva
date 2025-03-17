@@ -17,19 +17,21 @@ class SQLiteDB:
         self.cur = self.conn.cursor()
 
     def crt_tb_sql(self):
-        """files
-        proid: subproject id
+        """projects table
+        id: primary key
+        proid: subproject id, unique not null
         ptype: project product type, which product type's autoconf.py program in commander.yml needs to be invoked
         workdir: workdir path
         dirstat: workdir status [Y|N], default: N
         info: info.xlsx file status [Y|N], default: N
-        data: data status [Y|N], default: N
-        autoconf: auto config status [Y|N|err|-], default: -
-        qsubsge_sh: work_qsubsge.sh file path
-        pid: qsubsge_sh run pid
-        p_args: qsubsge_sh run command args
-        stime: qsubsge_sh execute start time
-        etime: qsubsge_sh execute end time
+        data: data status [Y|N|err], default: N
+        autoconf: auto config status [Y|N|err], default: N
+        conf_stde: auto config stderr
+        worksh: work_qsubsge.sh file path
+        pid: worksh run pid
+        p_args: worksh run command args
+        stime: worksh execute start time
+        etime: worksh execute end time
         pstat: project status, qsubsge_work.sh execute status [run|done|err|-], default: -
         run_num: project re-run number
         """
@@ -43,13 +45,14 @@ class SQLiteDB:
         info text,
         data text,
         autoconf text,
-        qsubsge_sh text,
+        conf_stde text,
+        worksh text,
         pid text,
         p_args text,
         stime text,
         etime text,
         pstat text,
-        run_num text,
+        run_num integer
         );"""
 
         self.cur.execute(crt_tb_sql_c)
@@ -58,8 +61,13 @@ class SQLiteDB:
         self.conn.close()
 
     def insert_tb_sql(self, proid: str, ptype: str, workdir: str):
-        insert_sql = "insert into projects (proid, ptype, workdir) values (?,?,?)"
-        self.cur.execute(insert_sql, (proid, ptype, workdir))
+        insert_sql = "insert into projects (proid, ptype, workdir, dirstat, info, data, autoconf, pstat, run_num) values (?,?,?,?,?,?,?,?,?)"
+        self.cur.execute(insert_sql, (proid, ptype, workdir, 'N', 'N', 'N', 'N', '-', 0))
+        self.conn.commit()
+
+    def update_tb_value_sql(self, proid: str, name: str, value: str):
+        update_sql = f"update projects set \'{name}\'=\'{value}\' where proid=\'{proid}\'"
+        self.cur.execute(update_sql)
         self.conn.commit()
 
     def update_tb_value_sql(self, proid: str, name: str, value: str):
@@ -71,10 +79,12 @@ class SQLiteDB:
         df = read_sql(f'SELECT * FROM files where {key}=\"{value}\"',con=self.conn)
         return df
     
-    def query_project(self, projectid: str) -> Series:
-        df = read_sql(f'SELECT * FROM files where proid=\"{projectid}\"',con=self.conn)
-        return df.iloc[0,]
+    def delete_project(self, projectid: str) -> Series:
+        """删除项目，可设计为把项目移动到公共数据库
+        """
+        pass
 
     def close_db(self):
         self.cur.close()
         self.conn.close()
+

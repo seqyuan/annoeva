@@ -3,7 +3,9 @@ from pandas import Series
 import os
 import subprocess
 from pycommander._utils import _get_yaml_data, generate_shell, decorate_shell
-
+from pycommander.db import SQLiteDB
+import datetime
+import psutil
 
 @dataclass
 class project:
@@ -17,7 +19,7 @@ class project:
     info: str
     data: str
     autoconf: str
-    qsubsge_sh: str
+    worksh: str
     pid: str
     p_args: str
     stime: str
@@ -26,7 +28,7 @@ class project:
     run_num: str
 
     @classmethod
-    def from_series(cls, series: Series):
+    def from_series(series: Series):
         return cls(
             proid=series['proid'],   # 按Series索引名提取
             ptype=series['ptype'],
@@ -35,7 +37,7 @@ class project:
             info=series['info'],
             data=series['data'],
             autoconf=series['autoconf'],
-            qsubsge_sh=series['qsubsge_sh'],
+            work_sh=series['work_sh'],
             pid=series['pid'],
             p_args=series['p_args'],
             stime=series['stime'],
@@ -44,67 +46,134 @@ class project:
             run_num=series['run_num'],
         )
 
-    def check_dirstat(self) -> str:
+    def check_dirstat(self, sqldb: SQLiteDB) -> str:
         if self.dirstat == 'Y':
             return
         if os.path.isdir(f'{self.workdir}/info') and os.path.isdir(f'{self.workdir}/Filter') and os.path.isdir(f'{self.workdir}/Analysis'):
             self.dirstat = 'Y'
+            sqldb.update_tb_value_sql(self.proid, 'dirstat', 'Y')
+            sqldb.conn.commit()
 
-    def check_info(self, infofile: str = 'info/info.xlsx') -> str:
+
+    def check_info(self, infofile: str = 'info/info.xlsx', sqldb: SQLiteDB) -> str:
         if self.info == 'Y':
             return
         if os.path.isfile(f'{self.workdir}/{infofile}'):
             self.info = 'Y'
+            sqldb.update_tb_value_sql(self.proid, 'info', 'Y')
+            sqldb.conn.commit()
 
-    def check_data(self, datasign: str = "Filter/GO.sign") -> str:
+    def check_data(self, datasign: str = "Filter/GO.sign", sqldb: SQLiteDB) -> str:
         if self.data == 'Y':
             return
         if os.path.isfile(f'{self.workdir}/{datasign}'):
             self.data = 'Y'
-            
-    def autoconf_exe(self, analysis_dir: str = 'Analysis'):
+        else:
+            if os.path.isfile(f'{self.workdir}/{datasign}'):
+                self.data = 'Y'
+        sqldb.update_tb_value_sql(self.proid, 'data', self.data)
+        sqldb.conn.commit()
+
+    def autoconf_exe(self, analysis_dir: str='Analysis', sqldb: SQLiteDB):
         if self.autoconf == 'Y' or self.autoconf == 'err':
             return
         if self.info == "Y" and self.data == 'Y':
             conf = _get_yaml_data('~/.pycommander/cmd.yaml')
-            aufoconf_programe = conf["trackc"][self.ptype]
+            aufoconf_programe = conf["autoconf"][self.ptype]
 
             shell = f'{self.workdir}/{analysis_dir}/autoconf.sh'
             content = f'{aufoconf_programe} -in {self.workdir}/{analysis_dir} -t {self.ptype}'
 
             try:
                 generate_shell(shell, content)
-                self.autoconf == 'Y'
+                #self.autoconf == 'Y'
             except Exception as e:
                 #with open(f'{shell}.e', "w") as f:
                 #    f.write(e)
-                self.autoconf == 'err'
+                self.autoconf = 'err'
+                self.conf_stde = e
+                sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
+                sqldb.update_tb_value_sql(self.proid, 'conf_stde', e)
+                sqldb.conn.commit()
                 return
 
         tss = subprocess.Popen(f"sh {shell}", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        stdot, stder = tss.communicate()
-        autoconf_stdout, autoconf_stderr = str(stdot,'utf-8'), str(stder,'utf-8')
+        stdo, stde = tss.communicate()
+        autoconf_stdout, autoconf_stderr = str(stdo,'utf-8'), str(stde,'utf-8')
         prosper = autoconf_stderr.split('\n')
         if len(prosper) >= 2:
             prosper = prosper[-2]
         else:
             prosper = '-'
 
-
-
-
-
         if prosper == "Live_long_and_prosper":
-            if self.qsub_first != 'yes':
-                decorate_shell(f'{self.workdir}/{analysis_dir}/autoconf.sh')
-                self.autoconf = 'Y'
+            if self.run_num == 0:
+                worksh = f'{self.workdir}/{analysis_dir}/work.sh'
+                decorate_shell(worksh)
+            self.autoconf = 'Y'
         else:
             self.autoconf = 'err'
-            # self.type_subprojectID_qsub_sge_generate = False
+            self.conf_stde = autoconf_stderr
 
+        sqldb.update_tb_value_sql(self.proid, 'autoconf', self.autoconf)
+        sqldb.update_tb_value_sql(self.proid, 'conf_stde', self.conf_stde)
+        sqldb.conn.commit()
 
+    def at_sh(self, analysis_dir: str='Analysis', sqldb: SQLiteDB):
+        if self.autoconf != 'Y':
+            return
+        if self.pstat != '-':
+            return
 
+        shell = f'{self.workdir}/{analysis_dir}/work.sh'
+        if os.path.isfile(shell):
+            work_stdout = f'{shell}.o'
+            work_stderr = f'{shell}.e'
+            stdo = open(work_stdout, "w")
+            stde = open(work_stderr, "w")
 
+            os.chdir(f'{self.workdir}/{analysis_dir}')
+            qsub_proc = subprocess.Popen(f'/bin/sh {shell}', shell=True, stdout=stdo, stderr=stde)
+            self.pid = qsub_proc.pid
+            self.p_args = qsub_proc.args
+            self.stime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            self.pstat = 'run'
+        else:  
+            self.pstat = 'err'
+            with open(f'{shell}.e', "w") as f:
+                f.write('work.sh not found!') 
+        
+        sqldb.update_tb_value_sql(self.proid, 'pid', self.pid)
+        sqldb.update_tb_value_sql(self.proid, 'p_args', self.p_args)
+        sqldb.update_tb_value_sql(self.proid, 'stime', self.stime)
+        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
+        sqldb.conn.commit()
 
+    def check_work_stat(self, analysis_dir: str='Analysis', sqldb: SQLiteDB):
+        if self.pstat in ["done", "err"]:
+            return
 
+        need_check = False
+        if self.pid in psutil.pids():
+            p = psutil.Process(self.pid)
+            if len(p.cmdline()) > 0 and p.cmdline() == self.p_args.split():
+                return
+            else:
+                need_check = True
+        else:
+            need_check = True
+
+        if need_check == False:
+            return
+
+        shell = f'{self.workdir}/{analysis_dir}/work.sh'
+        if os.path.isfile(f'{shell}.sign'):
+            self.pstat = 'done'
+        else:
+            self.pstat = 'err'
+
+        self.etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
+        sqldb.update_tb_value_sql(self.proid, 'etime', self.etime)  # 项目结束时间   
+        sqldb.conn.commit()     
 
