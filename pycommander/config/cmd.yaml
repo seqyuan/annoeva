@@ -1,0 +1,5 @@
+cronnode: xxxx
+
+autoconf:
+  product_autoconf: /seqyuan/SinCell_10X_flow-line_autoConfig
+

@@ -10,8 +10,26 @@ import psutil
 @dataclass
 class project:
     """
-    Class for project status update
+    A class representing a project and its status in the system.
+    
+    Attributes:
+        user (str): The user who owns the project
+        proid (str): Unique project identifier
+        ptype (str): Project type
+        workdir (str): Working directory path
+        dirstat (str): Directory status [Y|N]
+        info (str): Info file status [Y|N]
+        data (str): Data status [Y|N|err]
+        autoconf (str): Auto-config status [Y|N|err]
+        worksh (str): Work shell script path
+        pid (str): Process ID of running job
+        p_args (str): Process arguments
+        stime (str): Start time of process
+        etime (str): End time of process
+        pstat (str): Process status [run|done|err|-]
+        run_num (str): Number of times the project has been run
     """
+    user: str
     proid: str
     ptype: str
     workdir: str
@@ -28,9 +46,18 @@ class project:
     run_num: str
 
     @classmethod
-    def from_series(series: Series):
+    def from_series(cls, series: Series) -> 'project':
+        """Create a project instance from a pandas Series.
+        
+        Args:
+            series (Series): Pandas Series containing project data
+            
+        Returns:
+            project: A new project instance
+        """
         return cls(
-            proid=series['proid'],   # 按Series索引名提取
+            user=series['user'],
+            proid=series['proid'],
             ptype=series['ptype'],
             workdir=series['workdir'],
             dirstat=series['dirstat'],
@@ -46,7 +73,12 @@ class project:
             run_num=series['run_num'],
         )
 
-    def check_dirstat(self, sqldb: SQLiteDB) -> str:
+    def check_dirstat(self, sqldb: SQLiteDB) -> None:
+        """Check and update directory status.
+        
+        Args:
+            sqldb (SQLiteDB): Database connection object
+        """
         if self.dirstat == 'Y':
             return
         if os.path.isdir(f'{self.workdir}/info') and os.path.isdir(f'{self.workdir}/Filter') and os.path.isdir(f'{self.workdir}/Analysis'):
@@ -55,7 +87,13 @@ class project:
             sqldb.conn.commit()
 
 
-    def check_info(self, infofile: str = 'info/info.xlsx', sqldb: SQLiteDB) -> str:
+    def check_info(self, sqldb: SQLiteDB, infofile: str = 'info/info.xlsx') -> None:
+        """Check and update info file status.
+        
+        Args:
+            sqldb (SQLiteDB): Database connection object
+            infofile (str, optional): Path to info file. Defaults to 'info/info.xlsx'.
+        """
         if self.info == 'Y':
             return
         if os.path.isfile(f'{self.workdir}/{infofile}'):
@@ -63,7 +101,13 @@ class project:
             sqldb.update_tb_value_sql(self.proid, 'info', 'Y')
             sqldb.conn.commit()
 
-    def check_data(self, datasign: str = "Filter/GO.sign", sqldb: SQLiteDB) -> str:
+    def check_data(self, sqldb: SQLiteDB, datasign: str = "Filter/GO.sign") -> None:
+        """Check and update data status.
+        
+        Args:
+            sqldb (SQLiteDB): Database connection object
+            datasign (str, optional): Data signature file path. Defaults to "Filter/GO.sign".
+        """
         if self.data == 'Y':
             return
         if os.path.isfile(f'{self.workdir}/{datasign}'):
@@ -74,7 +118,13 @@ class project:
         sqldb.update_tb_value_sql(self.proid, 'data', self.data)
         sqldb.conn.commit()
 
-    def autoconf_exe(self, analysis_dir: str='Analysis', sqldb: SQLiteDB):
+    def autoconf_exe(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
+        """Execute auto-configuration for the project.
+        
+        Args:
+            sqldb (SQLiteDB): Database connection object
+            analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
+        """
         if self.autoconf == 'Y' or self.autoconf == 'err':
             return
         if self.info == "Y" and self.data == 'Y':
@@ -119,7 +169,13 @@ class project:
         sqldb.update_tb_value_sql(self.proid, 'conf_stde', self.conf_stde)
         sqldb.conn.commit()
 
-    def at_sh(self, analysis_dir: str='Analysis', sqldb: SQLiteDB):
+    def at_sh(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
+        """Execute the work shell script for the project.
+        
+        Args:
+            sqldb (SQLiteDB): Database connection object
+            analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
+        """
         if self.autoconf != 'Y':
             return
         if self.pstat != '-':
@@ -149,7 +205,13 @@ class project:
         sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
         sqldb.conn.commit()
 
-    def check_work_stat(self, analysis_dir: str='Analysis', sqldb: SQLiteDB):
+    def check_work_stat(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
+        """Check and update the work status of the project.
+        
+        Args:
+            sqldb (SQLiteDB): Database connection object
+            analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
+        """
         if self.pstat in ["done", "err"]:
             return
 
@@ -175,5 +237,4 @@ class project:
         self.etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
         sqldb.update_tb_value_sql(self.proid, 'etime', self.etime)  # 项目结束时间   
-        sqldb.conn.commit()     
-
+        sqldb.conn.commit()

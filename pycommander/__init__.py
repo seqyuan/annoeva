@@ -1,17 +1,22 @@
-import warnings
+"""PyCommander - Automated Bioinformatics Workflow Monitoring System.
 
-warnings.filterwarnings("ignore")
+PyCommander provides a command-line interface for monitoring and managing
+bioinformatics workflows in SGE cluster environments. It offers features
+for project tracking, automated pipeline execution, and job management.
 
-from pycommander import tl, pl, pa
-from trackc.gs import make_spec, savefig, tenon
-
-__all__ = ["tl", "pl", "pa", "make_spec", "tenon"]
-
-"""
-import sys
-sys.modules.update({f'{__name__}.{m}': globals()[m] for m in ['tl', 'pl', 'pa']})
-from ._utils import annotate_doc_types
-annotate_doc_types(sys.modules[__name__], 'pycommander')
-del sys, annotate_doc_types
+The package includes:
+- Project monitoring and status tracking
+- Automatic pipeline execution
+- Cron-based job management
+- Project statistics and reporting
 """
 
+__version__ = "1.1.0"
+__author__ = "Zan Yuan <yfinddream@gmail.com>"
+__license__ = "MIT"
+
+# Import core functionality
+from .scripts.commander import main
+from .config.conf import personal_config
+
+__all__ = ["main", "personal_config"]
