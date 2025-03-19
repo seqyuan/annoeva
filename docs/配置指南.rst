@@ -1,0 +1,58 @@
+配置指南
+========
+
+cmd.yaml 配置
+-------------
+
+cmd.yaml是pycommander的核心配置文件，主要包含以下内容：
+
+.. code-block:: yaml
+
+   projects:
+     - id: project001
+       type: rnaseq
+       path: /path/to/analysis
+     - id: project002
+       type: chipseq
+       path: /path/to/analysis2
+
+   autoconfigs:
+     rnaseq: /path/to/rnaseq_autoconfig.py
+     chipseq: /path/to/chipseq_autoconfig.py
+
+配置说明
+-------
+
+* **projects** - 项目列表
+  - id: 项目唯一标识
+  - type: 项目类型，对应autoconfig
+  - path: 分析目录路径
+
+* **autoconfigs** - 自动配置程序映射
+  - key: 项目类型
+  - value: 对应的autoconfig程序路径
+
+autoconfig 开发规范
+------------------
+
+1. 输入参数
+   - info_path: info.xlsx路径
+   - data_path: Filter目录路径
+
+2. 输出要求
+   - 生成work.sh到Analysis目录
+   - 返回0表示成功，非0表示失败
+
+3. 示例代码框架
+
+.. code-block:: python
+
+   def main(info_path, data_path):
+       # 解析info.xlsx
+       # 准备分析参数
+       # 生成work.sh
+       return 0
+
+   if __name__ == "__main__":
+       import sys
+       sys.exit(main(sys.argv[1], sys.argv[2]))

@@ -1,0 +1,61 @@
+状态监控
+========
+
+查看项目状态
+-----------
+
+查看所有项目状态：
+
+.. code-block:: bash
+
+   pycommander stat
+
+输出示例：
+
+.. code-block:: text
+
+   Project ID    Type    Status      Start Time          Duration
+   ------------------------------------------------------------
+   project001    rnaseq  Running     2025-03-19 10:00    1h 30m
+   project002    chipseq Completed   2025-03-18 15:00    5h 45m
+   project003    atacseq Failed      2025-03-17 09:00    0h 15m
+
+查看单个项目详细信息：
+
+.. code-block:: bash
+
+   pycommander stat <project_id>
+
+输出示例：
+
+.. code-block:: text
+
+   Project ID: project001
+   Type: rnaseq
+   Status: Running
+   Start Time: 2025-03-19 10:00
+   Duration: 1h 30m
+   Log File: /path/to/analysis/logs/work.log
+   Progress: 75%
+   Last Update: 2025-03-19 11:30
+
+错误排查
+------
+
+1. 查看错误日志：
+
+.. code-block:: bash
+
+   cat /path/to/analysis/logs/work.log
+
+2. 常见错误类型：
+   - **配置错误**：检查info.xlsx和autoconfig配置
+   - **数据错误**：检查Filter目录数据完整性
+   - **资源不足**：检查系统资源使用情况
+   - **流程错误**：检查work.sh脚本逻辑
+
+3. 重新启动失败项目：
+
+.. code-block:: bash
+
+   pycommander restart <project_id>

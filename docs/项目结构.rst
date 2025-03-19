@@ -1,0 +1,47 @@
+项目结构
+========
+
+pycommander采用标准化的项目目录结构，主要包含以下三个核心目录：
+
+Analysis
+--------
+
+分析流程的主目录，包含以下内容：
+
+* **work.sh** - 由autoconfig生成的分析流程主脚本
+* **logs/** - 分析日志目录
+* **results/** - 分析结果输出目录
+
+Info
+----
+
+存放项目信息搜集表的目录，主要包含：
+
+* **info.xlsx** - 项目信息搜集表，包含：
+  - 对比组信息
+  - 参考基因组信息
+  - 分析参数配置
+* **config/** - 其他配置文件目录
+
+Filter
+------
+
+存放分析数据的目录，主要包含：
+
+* **raw_data/** - 原始数据文件
+* **processed_data/** - 预处理后的数据
+* **go.sign** - 数据准备完成标志文件
+
+目录关系
+-------
+
+.. mermaid::
+   :align: center
+
+   flowchart TD
+      A[Analysis] -->|生成| B[work.sh]
+      B -->|执行| C[分析流程]
+      D[Info] -->|提供配置| B
+      E[Filter] -->|提供数据| B
+      C -->|输出结果| F[results/]
+      C -->|记录日志| G[logs/]
