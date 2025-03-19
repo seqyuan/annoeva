@@ -25,4 +25,4 @@
    :target: https://annoeva.readthedocs.io/zh_CN/latest/?badge=latest
    :alt: Documentation Status
 
-.. include:: ../README.md
+.. include:: ../README.rst

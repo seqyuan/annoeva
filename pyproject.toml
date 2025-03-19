@@ -2,6 +2,23 @@
 requires = ["setuptools>=42", "wheel", "poetry-core>=1.0.0"]
 build-backend = "setuptools.build_meta"
 
+[project]
+name = "annoeva"
+version = "0.1.0"
+description = "A command line utility for managing and executing shell scripts with enhanced logging and formatting"
+authors = [
+    {name="Yuan Zan", email="yfinddream@gmail.com"}
+]
+license = {text="MIT"}
+readme = "README.rst"
+requires-python = ">=3.8.1,<4.0"
+dependencies = [
+    "colorama>=0.4.6,<0.5.0",
+    "PyYAML>=6.0,<7.0",
+    "pandas>=2.0.0,<3.0.0",
+    "sphinxcontrib-mermaid>=1.0.0,<2.0.0"
+]
+
 [tool.poetry]
 name = "annoeva"
 version = "0.1.0"
@@ -54,4 +71,3 @@ flake8 = "^6.0"
 mypy = "^1.0"
 pytest = "^7.0"
 pytest-cov = "^4.0"
-
