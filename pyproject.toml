@@ -12,54 +12,29 @@ readme = "README.md"
 homepage = "https://github.com/seqyuan/pycommander"
 repository = "https://github.com/seqyuan/pycommander"
 documentation = "https://github.com/seqyuan/pycommander#readme"
-
-[tool.poetry.dependencies]
-python = ">=3.8.1,<4.0"
-colorama = "^0.4.6"
-PyYAML = "^6.0"
-pandas = "^2.0.0"
-# Python 3.12+ includes sqlite3 by default
-
-[tool.poetry.group.docs.dependencies]
-sphinx-rtd-theme = "^1.3.0"
-myst-parser = "^2.0.0"
-
-[project]
-name = "pycommander"
-version = "0.1.0"
-description = "A command line utility for managing and executing shell scripts with enhanced logging and formatting"
-authors = [
-    { name="Yuan Zan", email="yfinddream@gmail.com" }
-]
-readme = "README.md"
-requires-python = ">=3.8"
-license = { file = "LICENSE" }
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
     "Operating System :: OS Independent",
     "Topic :: Utilities",
 ]
 
-dependencies = [
-    "colorama>=0.4.6",
-    "PyYAML>=6.0", 
-    "pandas>=2.0.0", 
-    "sphinxcontrib-mermaid (>=1.0.0,<2.0.0)"
-]
+[tool.poetry.dependencies]
+python = ">=3.11.10,<4.0"
+colorama = "^0.4.6"
+PyYAML = "^6.0"
+pandas = "^2.0.0"
+sphinxcontrib-mermaid = "^1.0.0"
 
-[project.scripts]
+[tool.poetry.group.docs.dependencies]
+sphinx-rtd-theme = "^1.3.0"
+myst-parser = "^2.0.0"
+
+[tool.poetry.scripts]
 pycommander = "pycommander.scripts.commander:main"
-
-[project.urls]
-Homepage = "https://github.com/seqyuan/pycommander"
-Documentation = "https://github.com/seqyuan/pycommander#readme"
-Issues = "https://github.com/seqyuan/pycommander/issues"
 
 [tool.setuptools.packages.find]
 where = ["pycommander"]
@@ -67,11 +42,9 @@ where = ["pycommander"]
 [tool.setuptools.package-data]
 pycommander = ["config/*.yaml", "config/*.db"]
 
-[project.optional-dependencies]
-dev = [
-    "black>=23.0",
-    "flake8>=6.0",
-    "mypy>=1.0",
-    "pytest>=7.0",
-    "pytest-cov>=4.0",
-]
+[tool.poetry.group.dev.dependencies]
+black = "^23.0"
+flake8 = "^6.0"
+mypy = "^1.0"
+pytest = "^7.0"
+pytest-cov = "^4.0"
