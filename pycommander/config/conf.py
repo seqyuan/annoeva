@@ -8,6 +8,11 @@ import os
 from typing import Optional
 
 def personal_config():
+    """Initialize personal configuration for pycommander.
+    
+    Creates the ~/.pycommander directory and initializes the projects database
+    if they don't already exist.
+    """
     dbpath = os.path.expanduser('~/.pycommander/projects.db')
     if not os.path.isfile(dbpath):
         os.makedirs(os.path.expanduser('~/.pycommander'), exist_ok=True)
@@ -16,7 +21,16 @@ def personal_config():
     
 @dataclass
 class cronlist(object):
-    """This class is used to modify the cron list."""
+    """Manage cron jobs for pycommander.
+    
+    Attributes:
+        confpath (str): Path to configuration file
+        confdir (str): Directory containing configuration file
+        commanderpath (str): Path to pycommander executable
+    
+    Methods:
+        add_cron(): Add cron jobs for periodic project monitoring and cleanup
+    """
     confpath: str
     confdir: str = None
     commanderpath: str = None
@@ -63,6 +77,18 @@ class cronlist(object):
             pipe.close()
 
 def get_config_autoconf(ptype: str = '10XGenomics') -> Path:
+    """Get autoconfiguration path for specified product type.
+    
+    Args:
+        ptype (str): Product type identifier (default: '10XGenomics')
+    
+    Returns:
+        Path: Path to autoconfiguration file
+    
+    The function checks for configuration in this order:
+    1. User custom configuration (~/.pycommander/conf.yaml)
+    2. Default package configuration (cmd.yaml)
+    """
     # 优先级1：用户自定义配置文件（如 ~/.pycommander/conf.yaml）
     user_config = os.path.expanduser('~/.pycommander/conf.yaml')
     if os.path.isfile(user_config):
