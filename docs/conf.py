@@ -18,10 +18,11 @@ extensions = [
     'myst_parser',
     'sphinx.ext.autodoc',
     'sphinx.ext.viewcode',
-    'sphinx.ext.napoleon',
+    'sphinx.ext.napoleon', 
     'sphinx.ext.todo',
     'sphinx_copybutton',
     'sphinx_design',
+    'sphinxcontrib.mermaid',
 ]
 
 templates_path = ['_templates']

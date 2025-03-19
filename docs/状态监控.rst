@@ -1,10 +1,13 @@
 状态监控
 ========
 
-查看项目状态
------------
+pycommander 提供全面的状态监控功能，帮助用户实时了解项目执行情况。
 
-查看所有项目状态：
+状态查询
+--------
+
+查看所有项目状态
+~~~~~~~~~~~~~~~~
 
 .. code-block:: bash
 
@@ -14,17 +17,16 @@
 
 .. code-block:: text
 
-   Project ID    Type    Status      Start Time          Duration
-   ------------------------------------------------------------
-   project001    rnaseq  Running     2025-03-19 10:00    1h 30m
-   project002    chipseq Completed   2025-03-18 15:00    5h 45m
-   project003    atacseq Failed      2025-03-17 09:00    0h 15m
+   ID         TYPE    STATUS    CREATED       UPDATED
+   project001 rnaseq  running   2025-03-19    2025-03-19
+   project002 wgs     ready     2025-03-18    2025-03-18
 
-查看单个项目详细信息：
+查看单个项目详情
+~~~~~~~~~~~~~~~~
 
 .. code-block:: bash
 
-   pycommander stat <project_id>
+   pycommander stat -p project001
 
 输出示例：
 
@@ -32,30 +34,19 @@
 
    Project ID: project001
    Type: rnaseq
-   Status: Running
-   Start Time: 2025-03-19 10:00
-   Duration: 1h 30m
-   Log File: /path/to/analysis/logs/work.log
-   Progress: 75%
-   Last Update: 2025-03-19 11:30
+   Status: running
+   Created: 2025-03-19
+   Updated: 2025-03-19
+   Log:
+   - 2025-03-19 10:00:00 [INFO] 开始执行work.sh
+   - 2025-03-19 10:05:00 [INFO] 步骤1完成
+   - 2025-03-19 10:10:00 [ERROR] 步骤2失败
 
-错误排查
-------
+状态说明
+--------
 
-1. 查看错误日志：
-
-.. code-block:: bash
-
-   cat /path/to/analysis/logs/work.log
-
-2. 常见错误类型：
-   - **配置错误**：检查info.xlsx和autoconfig配置
-   - **数据错误**：检查Filter目录数据完整性
-   - **资源不足**：检查系统资源使用情况
-   - **流程错误**：检查work.sh脚本逻辑
-
-3. 重新启动失败项目：
-
-.. code-block:: bash
-
-   pycommander restart <project_id>
+- ready: 项目已添加，等待执行
+- running: 分析流程执行中
+- completed: 分析流程成功完成
+- failed: 分析流程执行失败
+- paused: 分析流程暂停

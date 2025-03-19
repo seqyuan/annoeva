@@ -10,51 +10,28 @@
 
    pip install pycommander
 
-创建新项目
-----------
+添加项目
+--------
 
 1. 创建项目目录结构：
 
 .. code-block:: bash
 
-   mkdir -p workdir/Info workdir/Filter workdir/Analysis
+   mkdir -p project/{Analysis,Info,Filter}
 
-2. 准备信息搜集表(info.xlsx)并放入Info目录
-
-3. 准备分析数据并放入Filter目录
-
-4. 创建go.sign文件表示数据准备完成：
+2. 添加项目信息：
 
 .. code-block:: bash
 
-   touch workdir/Filter/go.sign
+   pycommander add -p project001 -t rnaseq -d project
 
-5. 使用pycommander添加项目：
+3. 准备数据：
+   - 将info.xlsx放入Info目录
+   - 将分析数据放入Filter目录
+   - 创建go.sign文件
 
-.. code-block:: bash
-
-   pycommander add -p <项目编号> -t <项目类型> -d <分析目录>
-
-启动分析流程
------------
-
-当数据准备完成后，pycommander会自动启动分析流程：
-
-1. 调用对应的autoconfig生成work.sh
-2. 执行work.sh进行数据分析
-3. 记录运行状态到数据库
-
-查看状态
--------
-
-查看所有项目状态：
+4. 启动分析流程：
 
 .. code-block:: bash
 
-   pycommander stat
-
-查看单个项目详细信息：
-
-.. code-block:: bash
-
-   pycommander stat <项目编号>
+   pycommander start -p project001

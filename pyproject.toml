@@ -21,7 +21,6 @@ pandas = "^2.0.0"
 # Python 3.12+ includes sqlite3 by default
 
 [tool.poetry.group.docs.dependencies]
-sphinx = "^7.0.0"
 sphinx-rtd-theme = "^1.3.0"
 myst-parser = "^2.0.0"
 
@@ -50,7 +49,8 @@ classifiers = [
 dependencies = [
     "colorama>=0.4.6",
     "PyYAML>=6.0", 
-    "pandas>=2.0.0"
+    "pandas>=2.0.0", 
+    "sphinxcontrib-mermaid (>=1.0.0,<2.0.0)"
 ]
 
 [project.scripts]
