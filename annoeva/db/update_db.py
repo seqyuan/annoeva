@@ -3,10 +3,10 @@ import sys
 from pathlib import Path
 from typing import Optional
 from pandas import read_sql, Series, DataFrame
-from pycommander.db import SQLiteDB, project
-from pycommander._utils import format_cell
+from annoeva.db import SQLiteDB, project
+from annoeva._utils import format_cell
 
-DB_PATH = str(Path.home() / '.pycommander' / 'projects.db')  # 数据库路径常量
+DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
 
 def update_projects_status() -> None:
     """Update the status of all running or pending projects.

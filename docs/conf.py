@@ -6,7 +6,7 @@
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
-project = 'pycommander'
+project = 'annoeva'
 copyright = '2025, Yuan Zan'
 author = 'Yuan Zan'
 release = '0.1.0'
@@ -37,12 +37,12 @@ html_theme = 'sphinx_book_theme'
 html_static_path = ['_static']
 
 html_theme_options = {
-    "repository_url": "https://github.com/seqyuan/pycommander",
+    "repository_url": "https://github.com/seqyuan/annoeva",
     "use_repository_button": True,
     "show_navbar_depth": 2,
     "navigation_depth": 4,
     "logo": {
-        "text": "pycommander",
+        "text": "annoeva",
     },
 }
 

@@ -1,9 +1,9 @@
-.. pycommander documentation master file, created by
+.. annoeva documentation master file, created by
    sphinx-quickstart on Wed Mar 19 13:27:50 2025.
    You can adapt this file completely to your liking, but it should at least
    contain the root `toctree` directive.
 
-欢迎使用 pycommander 文档
+欢迎使用 annoeva 文档
 ==========================
 
 .. toctree::
@@ -21,8 +21,8 @@
 
    文档构建状态：|docs|
 
-.. |docs| image:: https://readthedocs.org/projects/pycommander/badge/?version=latest
-   :target: https://pycommander.readthedocs.io/zh_CN/latest/?badge=latest
+.. |docs| image:: https://readthedocs.org/projects/annoeva/badge/?version=latest
+   :target: https://annoeva.readthedocs.io/zh_CN/latest/?badge=latest
    :alt: Documentation Status
 
 .. include:: ../README.md

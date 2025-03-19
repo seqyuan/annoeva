@@ -1,6 +1,6 @@
 import socket
 from dataclasses import dataclass
-from pycommander._utils import _get_yaml_data
+from annoeva._utils import _get_yaml_data
 import subprocess
 import importlib.resources
 from pathlib import Path
@@ -8,25 +8,25 @@ import os
 from typing import Optional
 
 def personal_config():
-    """Initialize personal configuration for pycommander.
+    """Initialize personal configuration for annoeva.
     
-    Creates the ~/.pycommander directory and initializes the projects database
+    Creates the ~/.annoeva directory and initializes the projects database
     if they don't already exist.
     """
-    dbpath = os.path.expanduser('~/.pycommander/projects.db')
+    dbpath = os.path.expanduser('~/.annoeva/projects.db')
     if not os.path.isfile(dbpath):
-        os.makedirs(os.path.expanduser('~/.pycommander'), exist_ok=True)
+        os.makedirs(os.path.expanduser('~/.annoeva'), exist_ok=True)
         tbj = SQLiteDB(dbpath=dbpath)
         tbj.crt_tb_sql()
     
 @dataclass
 class cronlist(object):
-    """Manage cron jobs for pycommander.
+    """Manage cron jobs for annoeva.
     
     Attributes:
         confpath (str): Path to configuration file
         confdir (str): Directory containing configuration file
-        commanderpath (str): Path to pycommander executable
+        commanderpath (str): Path to annoeva executable
     
     Methods:
         add_cron(): Add cron jobs for periodic project monitoring and cleanup
@@ -49,7 +49,7 @@ class cronlist(object):
             else:
                 cronnode = conf["cronnode"]
                 if cronnode != socket.gethostname():
-                    sys.stderr.write(f"Please run pycommander on {cronnode}\nYou can change the default node by modified {self.confpath}\n")
+                    sys.stderr.write(f"Please run annoeva on {cronnode}\nYou can change the default node by modified {self.confpath}\n")
                     sys.exit(1)
 
     def add_cron(self):
@@ -86,11 +86,11 @@ def get_config_autoconf(ptype: str = '10XGenomics') -> Path:
         Path: Path to autoconfiguration file
     
     The function checks for configuration in this order:
-    1. User custom configuration (~/.pycommander/conf.yaml)
+    1. User custom configuration (~/.annoeva/conf.yaml)
     2. Default package configuration (cmd.yaml)
     """
-    # 优先级1：用户自定义配置文件（如 ~/.pycommander/conf.yaml）
-    user_config = os.path.expanduser('~/.pycommander/conf.yaml')
+    # 优先级1：用户自定义配置文件（如 ~/.annoeva/conf.yaml）
+    user_config = os.path.expanduser('~/.annoeva/conf.yaml')
     if os.path.isfile(user_config):
         conf = _get_yaml_data(user_config)
         if 'autoconf' in conf:
@@ -99,7 +99,7 @@ def get_config_autoconf(ptype: str = '10XGenomics') -> Path:
     
     # 优先级2：包内默认配置文件
     try:
-        with importlib.resources.path("pycommander.config", "cmd.yaml") as default_config:=
+        with importlib.resources.path("annoeva.config", "cmd.yaml") as default_config:=
             conf = _get_yaml_data(user_config)
             if 'autoconf' in conf:
                 if ptype in conf['autoconf']:

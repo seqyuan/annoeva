@@ -1,7 +1,7 @@
 状态监控
 ========
 
-pycommander 提供全面的状态监控功能，帮助用户实时了解项目执行情况。
+annoeva 提供全面的状态监控功能，帮助用户实时了解项目执行情况。
 
 状态查询
 --------
@@ -11,7 +11,7 @@ pycommander 提供全面的状态监控功能，帮助用户实时了解项目�
 
 .. code-block:: bash
 
-   pycommander stat
+   annoeva stat
 
 输出示例：
 
@@ -26,7 +26,7 @@ pycommander 提供全面的状态监控功能，帮助用户实时了解项目�
 
 .. code-block:: bash
 
-   pycommander stat -p project001
+   annoeva stat -p project001
 
 输出示例：
 

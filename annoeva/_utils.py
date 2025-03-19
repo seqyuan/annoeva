@@ -1,4 +1,4 @@
-"""Utility functions for PyCommander package.
+"""Utility functions for Annoeva package.
 
 This module provides various helper functions for shell script generation,
 YAML file handling, and terminal output formatting.

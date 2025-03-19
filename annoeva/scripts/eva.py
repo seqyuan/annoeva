@@ -19,15 +19,15 @@ from typing import Optional
 
 import click
 
-from pycommander.db import cron, addproject, rerun, stat, dele
-from pycommander.config import cronlist, personal_config
+from annoeva.db import cron, addproject, rerun, stat, dele
+from annoeva.config import cronlist, personal_config
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
 
 @click.group()
 def main() -> None:
-    """Main command group for pycommander CLI.
+    """Main command group for annoeva CLI.
     
     This serves as the entry point for all subcommands.
     """
@@ -94,7 +94,7 @@ def delete_cli(projectid: str) -> None:
         projectid: Space-separated list of project identifiers to remove
         
     This command permanently removes the specified projects from the
-    pycommander database and stops any ongoing monitoring.
+    annoeva database and stops any ongoing monitoring.
     """
     dele(projectid)
 
@@ -115,6 +115,6 @@ def cron_cli(mode: int) -> None:
 # ------------------------------------------------------------------------------------
 if __name__ == '__main__':
     personal_config()
-    crnlist = cronlist(confpath='~/.pycommander/commander.yml', commanderpath=os.path.abspath(__file__))
+    crnlist = cronlist(confpath='~/.annoeva/commander.yml', commanderpath=os.path.abspath(__file__))
     crnlist.add_cron()
     main()

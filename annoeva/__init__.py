@@ -1,6 +1,6 @@
-"""PyCommander - Automated Bioinformatics Workflow Monitoring System.
+"""Annoeva - Automated Bioinformatics Workflow Monitoring System.
 
-PyCommander provides a command-line interface for monitoring and managing
+Annoeva provides a command-line interface for monitoring and managing
 bioinformatics workflows in SGE cluster environments. It offers features
 for project tracking, automated pipeline execution, and job management.
 
@@ -16,7 +16,7 @@ __author__ = "Zan Yuan <yfinddream@gmail.com>"
 __license__ = "MIT"
 
 # Import core functionality
-from .scripts.commander import main
-from .config.conf import personal_config
+from annoeva.scripts.commander import main
+from annoeva.config.conf import personal_config
 
 __all__ = ["main", "personal_config"]

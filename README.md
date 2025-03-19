@@ -1,7 +1,7 @@
-# pycommander
+# annoeva
 
 ## 项目概述
-pycommander 是一个用于生物信息分析流程的自动配置和监控系统。它通过规范化的目录结构和配置文件，实现了生物信息分析流程的自动化管理。
+annoeva 是一个用于生物信息分析流程的自动配置和监控系统。它通过规范化的目录结构和配置文件，实现了生物信息分析流程的自动化管理。
 
 ## 主要功能
 - 自动监控项目准备状态
@@ -12,14 +12,14 @@ pycommander 是一个用于生物信息分析流程的自动配置和监控系�
 
 ## 安装
 ```bash
-pip install pycommander
+pip install annoeva
 ```
 
 ## 使用说明
 
 ### 添加项目
 ```bash
-pycommander addproject -p <project_id> -t <pipeline_type> -d <workdir>
+annoeva addproject -p <project_id> -t <pipeline_type> -d <workdir>
 ```
 参数说明：
 - `-p/--projectid`: 项目唯一标识符
@@ -28,14 +28,14 @@ pycommander addproject -p <project_id> -t <pipeline_type> -d <workdir>
 
 ### 查看项目状态
 ```bash
-pycommander stat [-p <project_id>]
+annoeva stat [-p <project_id>]
 ```
 参数说明：
 - `-p/--projectid`: 查看指定项目的详细状态（可选）
 
 ### 重运行项目
 ```bash
-pycommander rerun -p <project_id>
+annoeva rerun -p <project_id>
 ```
 功能说明：
 - 修改数据库中项目的状态
@@ -48,14 +48,14 @@ pycommander rerun -p <project_id>
 
 ### 删除项目
 ```bash
-pycommander delete -p <project_id>
+annoeva delete -p <project_id>
 ```
 参数说明：
 - `-p/--projectid`: 需要删除的项目ID
 
 ### 定时任务
 ```bash
-pycommander cron -m <mode>
+annoeva cron -m <mode>
 ```
 功能说明：
 - 模式1（-m 1）：

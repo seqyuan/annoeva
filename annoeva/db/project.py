@@ -2,8 +2,8 @@ from dataclasses import dataclass
 from pandas import Series
 import os
 import subprocess
-from pycommander._utils import _get_yaml_data, generate_shell, decorate_shell
-from pycommander.db import SQLiteDB
+from annoeva._utils import _get_yaml_data, generate_shell, decorate_shell
+from annoeva.db import SQLiteDB
 import datetime
 import psutil
 
@@ -128,7 +128,7 @@ class project:
         if self.autoconf == 'Y' or self.autoconf == 'err':
             return
         if self.info == "Y" and self.data == 'Y':
-            conf = _get_yaml_data('~/.pycommander/cmd.yaml')
+            conf = _get_yaml_data('~/.annoeva/cmd.yaml')
             aufoconf_programe = conf["autoconf"][self.ptype]
 
             shell = f'{self.workdir}/{analysis_dir}/autoconf.sh'
