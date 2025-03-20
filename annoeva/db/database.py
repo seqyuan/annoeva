@@ -20,47 +20,40 @@ class SQLiteDB:
     cur: sqlite3.Cursor = field(init=False)
 
     def __post_init__(self):
-        self.conn = sqlite3.connect(self.dbpath)
+        # 确保数据库目录存在
+        db_dir = os.path.dirname(os.path.abspath(os.path.expanduser(self.dbpath)))
+        os.makedirs(db_dir, exist_ok=True)
+        
+        # 使用check_same_thread=False允许多线程访问
+        self.conn = sqlite3.connect(
+            os.path.expanduser(self.dbpath), 
+            check_same_thread=False,
+            detect_types=sqlite3.PARSE_DECLTYPES
+        )
+        self.conn.execute('PRAGMA journal_mode=WAL')  # 启用写入日志模式
         self.cur = self.conn.cursor()
 
     def crt_tb_sql(self) -> None:
         """Create the projects table in the database if it doesn't exist.
-        
+
         The table contains the following columns:
+
         id: primary key
         user: user name
         proid: subproject id, unique not null
-        ptype: project product type
-        workdir: workdir path
-        dirstat: workdir status [Y|N]
-        info: info.xlsx file status [Y|N]
-        data: data status [Y|N|err]
-        autoconf: auto config status [Y|N|err]
-        conf_stde: auto config stderr
-        worksh: work_qsubsge.sh file path
-        pid: worksh run pid
-        p_args: worksh run command args
-        stime: worksh execute start time
-        etime: worksh execute end time
-        pstat: project status [run|done|err|-]
-        run_num: project re-run number
-        """
-        id: primary key
-        user: user name
-        proid: subproject id, unique not null
-        ptype: project product type, which product type's autoconf.py program in commander.yml needs to be invoked
+        ptype: project product type, which product type's autoconf.py program in annoeva.yaml needs to be invoked
         workdir: workdir path
         dirstat: workdir status [Y|N], default: N
         info: info.xlsx file status [Y|N], default: N
         data: data status [Y|N|err], default: N
         autoconf: auto config status [Y|N|err], default: N
         conf_stde: auto config stderr
-        worksh: work_qsubsge.sh file path
-        pid: worksh run pid
-        p_args: worksh run command args
-        stime: worksh execute start time
-        etime: worksh execute end time
-        pstat: project status, qsubsge_work.sh execute status [run|done|err|-], default: -
+        worksh: work.sh file path
+        pid: work.sh run pid
+        p_args: work.sh run command args
+        stime: work.sh execute start time
+        etime: work.sh execute end time
+        pstat: project status, work.sh execute status [run|done|err|-], default: -
         run_num: project re-run number
         """
         crt_tb_sql_c = """
@@ -84,10 +77,12 @@ class SQLiteDB:
         run_num integer
         );"""
 
-        self.cur.execute(crt_tb_sql_c)
-        self.conn.commit()
-        self.cur.close()
-        self.conn.close()
+        try:
+            self.cur.execute(crt_tb_sql_c)
+            self.conn.commit()
+        except sqlite3.Error as e:
+            print(f"创建数据库表失败: {str(e)}")
+            raise
 
     def insert_tb_sql(self, proid: str, ptype: str, workdir: str) -> None:
         """Insert a new project record into the database.

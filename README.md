@@ -66,7 +66,7 @@ annoeva cron -m <mode>
   
 - 模式2（-m 2）：
   - 清理一个月前已成功完成的项目记录
-  - 减少commander stat命令的输出量
+  - 减少annoeva stat命令的输出量
   - 建议通过crontab每月1号执行
 
 参数说明：

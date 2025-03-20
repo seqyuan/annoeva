@@ -23,7 +23,7 @@
 
 .. code-block:: bash
 
-   annoeva add -p project001 -t rnaseq -d project
+   annoeva addproject -p project001 -t rnaseq -d project
 
 3. 准备数据：
    - 将info.xlsx放入Info目录

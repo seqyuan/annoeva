@@ -1,0 +1,4 @@
+autoconf:
+  scrna: /seqyuan/scrna_autoconf
+  atac: /seqyuan/atac_autoconf
+  wgs: /seqyuan/wgs_autoconf

@@ -14,10 +14,13 @@ def personal_config():
     if they don't already exist.
     """
     dbpath = os.path.expanduser('~/.annoeva/projects.db')
-    if not os.path.isfile(dbpath):
-        os.makedirs(os.path.expanduser('~/.annoeva'), exist_ok=True)
+    os.makedirs(os.path.expanduser('~/.annoeva'), exist_ok=True)
+    
+    try:
         tbj = SQLiteDB(dbpath=dbpath)
-        tbj.crt_tb_sql()
+        tbj.crt_tb_sql()  # 确保每次初始化都尝试创建表
+    finally:
+        tbj.close_db()  # 确保连接被正确关闭
     
 @dataclass
 class cronlist(object):
@@ -26,14 +29,14 @@ class cronlist(object):
     Attributes:
         confpath (str): Path to configuration file
         confdir (str): Directory containing configuration file
-        commanderpath (str): Path to annoeva executable
+        annoevapath (str): Path to annoeva executable
     
     Methods:
         add_cron(): Add cron jobs for periodic project monitoring and cleanup
     """
     confpath: str
     confdir: str = None
-    commanderpath: str = None
+    annoevapath: str = None
     def __post_init__(self):
         self.confdir = os.path.dirname(self.confpath)
         if not os.path.exists(self.confdir):
@@ -62,10 +65,10 @@ class cronlist(object):
                 needcron=0
         if need_addcron == 1:
             #run cron project per 2 hours
-            line = f'*/18 * * * * {self.commanderpath} cron -m 1'
+            line = f'*/18 * * * * {self.annoevapath} cron -m 1'
             crontable.append(line)
             #run rm finished projects in per 1 months
-            line = f'0 0 1 * * {self.commanderpath} cron -m 2'
+            line = f'0 0 1 * * {self.annoevapath} cron -m 2'
             crontable.append(line)
 
             pipe = os.popen('crontab', 'w')
@@ -76,21 +79,21 @@ class cronlist(object):
             pipe.flush()
             pipe.close()
 
-def get_config_autoconf(ptype: str = '10XGenomics') -> Path:
+def get_config_autoconf(ptype: str = 'scrna') -> Path:
     """Get autoconfiguration path for specified product type.
     
     Args:
-        ptype (str): Product type identifier (default: '10XGenomics')
+        ptype (str): Product type identifier (default: 'scrna')
     
     Returns:
-        Path: Path to autoconfiguration file
+        Path: Path to auto configuration file
     
     The function checks for configuration in this order:
-    1. User custom configuration (~/.annoeva/conf.yaml)
-    2. Default package configuration (cmd.yaml)
+    1. User custom configuration (~/.annoeva/annoeva.yaml)
+    2. Default package configuration (evaconf.yaml)
     """
-    # 优先级1：用户自定义配置文件（如 ~/.annoeva/conf.yaml）
-    user_config = os.path.expanduser('~/.annoeva/conf.yaml')
+    # 优先级1：用户自定义配置文件（如 ~/.annoeva/annoeva.yaml）
+    user_config = os.path.expanduser('~/.annoeva/annoeva.yaml')
     if os.path.isfile(user_config):
         conf = _get_yaml_data(user_config)
         if 'autoconf' in conf:
@@ -99,10 +102,42 @@ def get_config_autoconf(ptype: str = '10XGenomics') -> Path:
     
     # 优先级2：包内默认配置文件
     try:
-        with importlib.resources.path("annoeva.config", "cmd.yaml") as default_config:=
-            conf = _get_yaml_data(user_config)
+        with importlib.resources.path("annoeva.config", "evaconf.yaml") as default_config:
+            conf = _get_yaml_data(default_config)
             if 'autoconf' in conf:
                 if ptype in conf['autoconf']:
                     return conf['autoconf'][ptype]
     except FileNotFoundError:
-        print("Default cmd.yaml not found in package!")
+        print("Default evaconf.yaml not found in package!")
+        return None
+
+def add_config_autoconf(autoconf_path: str, ptype: str = 'scrna') -> Path:
+    """Add autoconfiguration path for specified product type.
+    
+    Args:
+        autoconf_path (str): Path to auto configuration file
+        ptype (str): Product type identifier (default: 'scrna')
+    
+    Add autoconf path to default package configuration (evaconf.yaml)
+    """
+    try:
+        with importlib.resources.path("annoeva.config", "evaconf.yaml") as default_config:
+            conf = _get_yaml_data(default_config)
+            
+            # 初始化autoconf节点如果不存在
+            if 'autoconf' not in conf:
+                conf['autoconf'] = {}
+                
+            # 更新配置
+            conf['autoconf'][ptype] = autoconf_path
+            
+            # 保存修改后的配置
+            with open(default_config, 'w', encoding='utf-8') as f:
+                yaml.safe_dump(conf, f, allow_unicode=True, sort_keys=False)
+            
+            return Path(default_config)
+            
+    except PermissionError as e:
+        print(f"权限不足无法修改配置文件: {e.filename}")
+    except Exception as e:
+        print(f"保存配置时发生错误: {str(e)}")

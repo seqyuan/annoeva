@@ -16,7 +16,7 @@ __author__ = "Zan Yuan <yfinddream@gmail.com>"
 __license__ = "MIT"
 
 # Import core functionality
-from annoeva.scripts.commander import main
+from annoeva.scripts.eva import main
 from annoeva.config.conf import personal_config
 
 __all__ = ["main", "personal_config"]

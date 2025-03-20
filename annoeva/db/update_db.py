@@ -1,9 +1,11 @@
 import os
 import sys
+import sqlite3
 from pathlib import Path
 from typing import Optional
 from pandas import read_sql, Series, DataFrame
-from annoeva.db import SQLiteDB, project
+from annoeva.db.database import SQLiteDB
+from . import project
 from annoeva._utils import format_cell
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
@@ -17,6 +19,7 @@ def update_projects_status() -> None:
     Raises:
         sqlite3.Error: If database operation fails
     """
+    tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         query = '''
@@ -42,7 +45,8 @@ def update_projects_status() -> None:
         print(f"Database error: {e}")
         raise
     finally:
-        tbj.close_db()
+        if tbj:
+            tbj.close_db()
 
 def cron(mode: int) -> None:
     """Run periodic tasks based on the specified mode.
@@ -122,6 +126,17 @@ def rerun(projectid: str) -> None:
         raise
     finally:
         tbj.close_db()
+
+def main_cron() -> None:
+    """Entry point for cron command line interface."""
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='Run periodic tasks')
+    parser.add_argument('mode', type=int, choices=[1, 2],
+                       help='Operation mode (1: update status, 2: clean old projects)')
+    
+    args = parser.parse_args()
+    cron(args.mode)
 
 def stat(projectid: Optional[str] = None) -> None:
     """Display project status information.

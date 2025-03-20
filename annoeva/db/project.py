@@ -2,10 +2,10 @@ from dataclasses import dataclass
 from pandas import Series
 import os
 import subprocess
-from annoeva._utils import _get_yaml_data, generate_shell, decorate_shell
-from annoeva.db import SQLiteDB
 import datetime
 import psutil
+from annoeva._utils import _get_yaml_data, generate_shell, decorate_shell
+from .database import SQLiteDB
 
 @dataclass
 class project:
@@ -86,7 +86,6 @@ class project:
             sqldb.update_tb_value_sql(self.proid, 'dirstat', 'Y')
             sqldb.conn.commit()
 
-
     def check_info(self, sqldb: SQLiteDB, infofile: str = 'info/info.xlsx') -> None:
         """Check and update info file status.
         
@@ -136,10 +135,7 @@ class project:
 
             try:
                 generate_shell(shell, content)
-                #self.autoconf == 'Y'
             except Exception as e:
-                #with open(f'{shell}.e', "w") as f:
-                #    f.write(e)
                 self.autoconf = 'err'
                 self.conf_stde = e
                 sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')

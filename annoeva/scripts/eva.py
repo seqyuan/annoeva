@@ -19,7 +19,7 @@ from typing import Optional
 
 import click
 
-from annoeva.db import cron, addproject, rerun, stat, dele
+from annoeva.db.update_db import cron, addproject, rerun, stat, dele
 from annoeva.config import cronlist, personal_config
 
 # Suppress warnings
@@ -31,7 +31,16 @@ def main() -> None:
     
     This serves as the entry point for all subcommands.
     """
-    pass
+    # 确保配置目录存在
+    os.makedirs(os.path.expanduser('~/.annoeva'), exist_ok=True)
+    
+    # 初始化数据库连接并创建表
+    from annoeva.db.database import engine, Base
+    Base.metadata.create_all(bind=engine)
+    
+    personal_config()
+    crnlist = cronlist(confpath='~/.annoeva/annoeva.yaml', annoevapath=os.path.abspath(__file__))
+    crnlist.add_cron()
 
 # ------------------------------------------------------------------------------------
 @main.command(name="addproject")
@@ -112,9 +121,26 @@ def cron_cli(mode: int) -> None:
     """
     cron(mode)
 
+
+@main.command(name="pautoconf")
+@click.option('--autoconf_path', '-a', required=True,
+              help="Path to auto configuration file")
+@click.option('--pipetype', '-t', default='scrna',
+              help="Product type identifier (default: 'scrna')")
+def pautoconf_cli(autoconf_path: str, pipetype: str) -> None:
+    """Add autoconfiguration path for specified product type.
+    
+    Args:
+        autoconf_path: Path to auto configuration file
+        pipetype: Product type identifier (default: 'scrna')
+    """
+    try:
+        yaml_conf = add_config_autoconf(autoconf_path=autoconf_path, ptype=pipetype)
+        click.echo(f"Successfully added autoconf path for {pipetype}: {autoconf_path},\nto {yaml_conf}")
+    except Exception as e:
+        click.echo(f"Error adding autoconf path: {str(e)}", err=True)
+
+
 # ------------------------------------------------------------------------------------
 if __name__ == '__main__':
-    personal_config()
-    crnlist = cronlist(confpath='~/.annoeva/commander.yml', commanderpath=os.path.abspath(__file__))
-    crnlist.add_cron()
     main()
