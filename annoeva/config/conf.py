@@ -12,6 +12,7 @@ import yaml
 from annoeva.db.database import SQLiteDB
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
+DB_DIR = os.path.expanduser(os.path.dirname(DB_PATH))
 
 def personal_config():
     """Initialize personal configuration for annoeva.
@@ -19,9 +20,8 @@ def personal_config():
     Creates the ~/.annoeva directory and initializes the projects database
     if they don't already exist.
     """
-    DB_DIR = os.path.expanduser(os.path.dirname(DB_PATH))
-    os.makedirs(os.path.expanduser(DB_DIR), exist_ok=True)
     
+    os.makedirs(os.path.expanduser(DB_DIR), exist_ok=True)
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         tbj.crt_tb_sql()  # 确保每次初始化都尝试创建表
@@ -99,7 +99,7 @@ def get_config_autoconf(ptype: str = 'scrna') -> Path:
     2. Default package configuration (evaconf.yaml)
     """
     # 优先级1：用户自定义配置文件（如 ~/.annoeva/annoeva.yaml）
-    user_config = os.path.expanduser('~/.annoeva/annoeva.yaml')
+    user_config = os.path.expanduser(f'{DB_DIR}/annoeva.yaml')
     if os.path.isfile(user_config):
         conf = _get_yaml_data(user_config)
         if 'autoconf' in conf:
@@ -108,6 +108,7 @@ def get_config_autoconf(ptype: str = 'scrna') -> Path:
     
     # 优先级2：包内默认配置文件
     try:
+        print(importlib.resources.path("annoeva.config", "evaconf.yaml"),11111)
         with importlib.resources.path("annoeva.config", "evaconf.yaml") as default_config:
             conf = _get_yaml_data(default_config)
             if 'autoconf' in conf:

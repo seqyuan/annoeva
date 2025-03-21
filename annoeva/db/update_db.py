@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional
 from pandas import read_sql, Series, DataFrame
 from annoeva.db import SQLiteDB
-from . import project
+from .project import Project
 from annoeva._utils import format_cell
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
@@ -30,7 +30,7 @@ def update_projects_status() -> None:
         
         for i, row in projects.iterrows():
             try:
-                pro = project.from_series(row)
+                pro = Project.from_series(row)
                 pro.check_dirstat(tbj)
                 pro.check_info(tbj)
                 pro.check_data(tbj)
@@ -120,6 +120,8 @@ def rerun(projectid: str) -> None:
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         tbj.update_tb_value_sql(projectid, 'pstat', '-')
+        bj.update_tb_value_sql(projectid, 'stime', None)
+        bj.update_tb_value_sql(projectid, 'etime', None)
         tbj.update_tb_value_sql(projectid, 'run_num', 2)
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")
@@ -184,3 +186,4 @@ def stat(projectid: Optional[str] = None) -> None:
         #raise
     finally:
         tbj.close_db()
+

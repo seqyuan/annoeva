@@ -6,9 +6,12 @@ import datetime
 import psutil
 from annoeva._utils import _get_yaml_data, generate_shell, decorate_shell
 from .database import SQLiteDB
+from annoeva.config.conf import get_config_autoconf
 
-@dataclass
-class project:
+
+
+@dataclass 
+class Project:
     """
     A class representing a project and its status in the system.
     
@@ -46,14 +49,14 @@ class project:
     run_num: str
 
     @classmethod
-    def from_series(cls, series: Series) -> 'project':
+    def from_series(cls, series: Series) -> 'Project':
         """Create a project instance from a pandas Series.
         
         Args:
             series (Series): Pandas Series containing project data
             
         Returns:
-            project: A new project instance
+            Project: A new project instance
         """
         return cls(
             user=series['user'],
@@ -64,7 +67,7 @@ class project:
             info=series['info'],
             data=series['data'],
             autoconf=series['autoconf'],
-            work_sh=series['work_sh'],
+            worksh=series['worksh'],
             pid=series['pid'],
             p_args=series['p_args'],
             stime=series['stime'],
@@ -124,29 +127,34 @@ class project:
             sqldb (SQLiteDB): Database connection object
             analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
         """
-        if self.autoconf == 'Y' or self.autoconf == 'err':
+        shell = f'{self.workdir}/{analysis_dir}/autoconf.sh'
+
+        if self.autoconf == 'Y':
             return
         if self.info == "Y" and self.data == 'Y':
             aufoconf_programe = get_config_autoconf(self.ptype)
             if aufoconf_programe is None:
                 self.autoconf = 'err'
-                self.conf_stde = 'autoconf program not found!'
                 sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
-                sqldb.update_tb_value_sql(self.proid, 'conf_stde', 'autoconf program not found!')
+                sqldb.update_tb_value_sql(self.proid, 'conf_stde', f'{shell}.e')
                 sqldb.conn.commit()
+                with open(f'{shell}.e', 'w') as f:
+                    f.write(f'autoconf program not found!\n')
                 return
-            shell = f'{self.workdir}/{analysis_dir}/autoconf.sh'
-            content = f'{aufoconf_programe} -in {self.workdir}/{analysis_dir} -t {self.ptype}'
 
+            content = f'{aufoconf_programe} -in {self.workdir}/{analysis_dir} -t {self.ptype}'
             try:
                 generate_shell(shell, content)
             except Exception as e:
                 self.autoconf = 'err'
-                self.conf_stde = e
                 sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
-                sqldb.update_tb_value_sql(self.proid, 'conf_stde', e)
+                sqldb.update_tb_value_sql(self.proid, 'conf_stde', f'{shell}.e')
                 sqldb.conn.commit()
+                with open(f'{shell}.e', 'w') as f:
+                    f.write(f'{e}\n')
                 return
+        else:
+            return
 
         tss = subprocess.Popen(f"sh {shell}", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdo, stde = tss.communicate()
@@ -164,10 +172,12 @@ class project:
             self.autoconf = 'Y'
         else:
             self.autoconf = 'err'
-            self.conf_stde = autoconf_stderr
+            with open(f'{shell}.e', 'w') as f:
+                f.write(f'{autoconf_stderr}\n')
+            
 
         sqldb.update_tb_value_sql(self.proid, 'autoconf', self.autoconf)
-        sqldb.update_tb_value_sql(self.proid, 'conf_stde', self.conf_stde)
+        sqldb.update_tb_value_sql(self.proid, 'conf_stde', f'{shell}.e')
         sqldb.conn.commit()
 
     def at_sh(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
@@ -177,8 +187,10 @@ class project:
             sqldb (SQLiteDB): Database connection object
             analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
         """
+   
         if self.autoconf != 'Y':
             return
+            
         if self.pstat != '-':
             return
 
@@ -213,9 +225,9 @@ class project:
             sqldb (SQLiteDB): Database connection object
             analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
         """
-        if self.pstat in ["done", "err"]:
+        if self.pstat != "run":
             return
-
+ 
         need_check = False
         if self.pid in psutil.pids():
             p = psutil.Process(self.pid)

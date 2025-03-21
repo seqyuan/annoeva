@@ -138,7 +138,7 @@ def pautoconf_cli(autoconf_path: str, pipetype: str) -> None:
     """
     try:
         yaml_conf = add_config_autoconf(autoconf_path=autoconf_path, ptype=pipetype)
-        click.echo(f"Successfully added autoconf path for {pipetype}: {autoconf_path},\nto {yaml_conf}")
+        click.echo(f"Successfully added autoconf path\n{pipetype}: {autoconf_path}\n{yaml_conf}")
     except Exception as e:
         click.echo(f"Error adding autoconf path: {str(e)}", err=True)
 

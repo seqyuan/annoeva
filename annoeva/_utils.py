@@ -167,13 +167,12 @@ def same_len(strings: Any, lens: int) -> str:
         return strings + ' ' * (lens - len(strings))
     return strings[:lens]
 
-
 def get_annoeva_path() -> str:
     try:
         from importlib.metadata import distribution
         dist = distribution("annoeva")  # 替换为你的包名
-        scripts_dir = Path(dist.locate_file("")).parent / "bin"
+        scripts_dir = Path(dist.locate_file("")).parent.parent.parent / "bin"
         return str(scripts_dir / "annoeva")
     except Exception:
         return "路径未找到"
-        
+
