@@ -165,16 +165,16 @@ def stat(projectid: Optional[str] = None) -> None:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
             df = df[['proid', 'ptype', 'dirstat', 'info', 'data', 'autoconf', 'stime', 'etime', 'pstat']]
             if df.shape[0] == 0:
-                print(df)
+                print("proid\tptype\tdirstat\tinfo\tdata\tautoconf\tstime\tetime\tpstat")
                 return
             import pandas as pd
-            pd.set_option('display.max_columns', None)
+            #pd.set_option('display.max_columns', None)
             pd.set_option('display.max_colwidth', 20)
             pd.set_option('display.expand_frame_repr', False)
 
-            for col in df.columns:
-                max_width = max(df[col].astype(str).apply(len).max(), len(col))
-                pd.set_option(f'display.max_colwidth', max_width)
+            #for col in df.columns:
+            #    max_width = max(df[col].astype(str).apply(len).max(), len(col))
+                #pd.set_option(f'display.max_colwidth', max_width)
 
             formatted_df = df.applymap(format_cell)
             print("\n", formatted_df.to_string(index=False, justify='left'))

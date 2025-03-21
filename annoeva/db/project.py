@@ -127,9 +127,14 @@ class project:
         if self.autoconf == 'Y' or self.autoconf == 'err':
             return
         if self.info == "Y" and self.data == 'Y':
-            conf = _get_yaml_data('~/.annoeva/cmd.yaml')
-            aufoconf_programe = conf["autoconf"][self.ptype]
-
+            aufoconf_programe = get_config_autoconf(self.ptype)
+            if aufoconf_programe is None:
+                self.autoconf = 'err'
+                self.conf_stde = 'autoconf program not found!'
+                sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
+                sqldb.update_tb_value_sql(self.proid, 'conf_stde', 'autoconf program not found!')
+                sqldb.conn.commit()
+                return
             shell = f'{self.workdir}/{analysis_dir}/autoconf.sh'
             content = f'{aufoconf_programe} -in {self.workdir}/{analysis_dir} -t {self.ptype}'
 
