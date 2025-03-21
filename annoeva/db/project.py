@@ -230,6 +230,7 @@ class Project:
  
         need_check = False
         if self.pid in psutil.pids():
+            ## 这里要判断进程是否存在，需要更改
             p = psutil.Process(self.pid)
             if len(p.cmdline()) > 0 and p.cmdline() == self.p_args.split():
                 return
