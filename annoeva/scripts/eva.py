@@ -130,7 +130,7 @@ def cron_cli(mode: int) -> None:
 @click.option('--pipetype', '-t', default='scrna',
               help="Product type identifier (default: 'scrna')")
 def pautoconf_cli(autoconf_path: str, pipetype: str) -> None:
-    """Add autoconfiguration path for specified product type.
+    """Add autoconf path for specified product type.
     
     Args:
         autoconf_path: Path to auto configuration file

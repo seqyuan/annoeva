@@ -1,6 +1,0 @@
-click<9.0.0,>=8.1.0
-colorama<0.5.0,>=0.4.6
-PyYAML<7.0,>=6.0
-pandas<3.0.0,>=2.0.0
-sphinxcontrib-mermaid<2.0.0,>=1.0.0
-psutil<6.0.0,>=5.9.0

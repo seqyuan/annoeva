@@ -7,6 +7,7 @@ from pathlib import Path
 import os
 from typing import Optional
 from pathlib import Path
+import yaml
 
 from annoeva.db.database import SQLiteDB
 
@@ -48,12 +49,12 @@ class cronlist(object):
             os.makedirs(self.confdir, exist_ok=True)
         if not os.path.exists(self.confpath):
             with open(self.confpath, 'w') as f:
-                f.write(f'cronnode: {socket.gethostname()}\nwebhook:\n  url:\nautoconf:\n  product_type: ')
+                f.write(f'cronnode: {socket.gethostname()}\nwebhook:\n  url:\nautoconf:\n  scrna: /path/example/autoconf\n')
         else:
             conf = _get_yaml_data(self.confpath)
             if 'cronnode' not in conf:
                 with open(self.confpath, 'a') as f:
-                    f.write(f'cronnode: {socket.gethostname()}\nwebhook:\n  url:\nautoconf:\n  product_type: ')
+                    f.write(f'cronnode: {socket.gethostname()}\nwebhook:\n  url:\nautoconf:\n  scrna: /path/example/autoconf\n')
             else:
                 cronnode = conf["cronnode"]
                 if cronnode != socket.gethostname():
@@ -67,7 +68,7 @@ class cronlist(object):
         need_addcron = 1
         for line in crontable:
             if line.find(f'{os.path.basename(self.program)} cron'.format()) > 0:
-                needcron=0
+                need_addcron = 0
         if need_addcron == 1:
             #run cron project per 2 hours
             line = f'*/18 * * * * {self.program} cron -m 1'

@@ -164,7 +164,9 @@ def stat(projectid: Optional[str] = None) -> None:
         else:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
             df = df[['proid', 'ptype', 'dirstat', 'info', 'data', 'autoconf', 'stime', 'etime', 'pstat']]
-            
+            if df.shape[0] == 0:
+                print(df)
+                return
             import pandas as pd
             pd.set_option('display.max_columns', None)
             pd.set_option('display.max_colwidth', 20)
