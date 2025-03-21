@@ -1,3 +1,5 @@
-from .conf import cronlist, personal_config
-
-__all__ = ['cronlist', 'personal_config']
+from .conf import (
+    add_config_autoconf,
+    cronlist,
+    personal_config
+)

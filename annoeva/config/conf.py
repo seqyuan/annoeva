@@ -6,6 +6,11 @@ import importlib.resources
 from pathlib import Path
 import os
 from typing import Optional
+from pathlib import Path
+
+from annoeva.db.database import SQLiteDB
+
+DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
 
 def personal_config():
     """Initialize personal configuration for annoeva.
@@ -13,11 +18,11 @@ def personal_config():
     Creates the ~/.annoeva directory and initializes the projects database
     if they don't already exist.
     """
-    dbpath = os.path.expanduser('~/.annoeva/projects.db')
-    os.makedirs(os.path.expanduser('~/.annoeva'), exist_ok=True)
+    DB_DIR = os.path.expanduser(os.path.dirname(DB_PATH))
+    os.makedirs(os.path.expanduser(DB_DIR), exist_ok=True)
     
     try:
-        tbj = SQLiteDB(dbpath=dbpath)
+        tbj = SQLiteDB(dbpath=DB_PATH)
         tbj.crt_tb_sql()  # 确保每次初始化都尝试创建表
     finally:
         tbj.close_db()  # 确保连接被正确关闭
@@ -29,14 +34,14 @@ class cronlist(object):
     Attributes:
         confpath (str): Path to configuration file
         confdir (str): Directory containing configuration file
-        annoevapath (str): Path to annoeva executable
+        program (str): Path to annoeva executable
     
     Methods:
         add_cron(): Add cron jobs for periodic project monitoring and cleanup
     """
     confpath: str
     confdir: str = None
-    annoevapath: str = None
+    program: str = None
     def __post_init__(self):
         self.confdir = os.path.dirname(self.confpath)
         if not os.path.exists(self.confdir):
@@ -65,10 +70,10 @@ class cronlist(object):
                 needcron=0
         if need_addcron == 1:
             #run cron project per 2 hours
-            line = f'*/18 * * * * {self.annoevapath} cron -m 1'
+            line = f'*/18 * * * * {self.program} cron -m 1'
             crontable.append(line)
             #run rm finished projects in per 1 months
-            line = f'0 0 1 * * {self.annoevapath} cron -m 2'
+            line = f'0 0 1 * * {self.program} cron -m 2'
             crontable.append(line)
 
             pipe = os.popen('crontab', 'w')

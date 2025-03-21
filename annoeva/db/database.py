@@ -33,7 +33,7 @@ class SQLiteDB:
         self.conn.execute('PRAGMA journal_mode=WAL')  # 启用写入日志模式
         self.cur = self.conn.cursor()
 
-    def crt_tb_sql(self) -> None:
+    def crt_tb_sql(self) -> None:  # 确保该方法可被外部调用
         """Create the projects table in the database if it doesn't exist.
 
         The table contains the following columns:

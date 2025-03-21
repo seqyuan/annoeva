@@ -16,14 +16,22 @@ Features:
 import os
 import warnings
 from typing import Optional
+from pathlib import Path
 
 import click
 
 from annoeva.db.update_db import cron, addproject, rerun, stat, dele
-from annoeva.config import cronlist, personal_config
+from annoeva.config import (
+    cronlist,
+    personal_config,
+    add_config_autoconf
+)
+from annoeva._utils import get_annoeva_path
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
+
+DB_DIR= str(Path.home() / '.annoeva')  # 数据库路径常量
 
 @click.group()
 def main() -> None:
@@ -31,15 +39,9 @@ def main() -> None:
     
     This serves as the entry point for all subcommands.
     """
-    # 确保配置目录存在
-    os.makedirs(os.path.expanduser('~/.annoeva'), exist_ok=True)
-    
-    # 初始化数据库连接并创建表
-    from annoeva.db.database import engine, Base
-    Base.metadata.create_all(bind=engine)
     
     personal_config()
-    crnlist = cronlist(confpath='~/.annoeva/annoeva.yaml', annoevapath=os.path.abspath(__file__))
+    crnlist = cronlist(confpath=f'{DB_DIR}/annoeva.yaml', program=get_annoeva_path())
     crnlist.add_cron()
 
 # ------------------------------------------------------------------------------------

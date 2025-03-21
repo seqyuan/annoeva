@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Optional
 from pandas import read_sql, Series, DataFrame
-from annoeva.db.database import SQLiteDB
+from annoeva.db import SQLiteDB
 from . import project
 from annoeva._utils import format_cell
 
@@ -179,6 +179,6 @@ def stat(projectid: Optional[str] = None) -> None:
             
     except sqlite3.Error as e:
         print(f"Database error: {e}")
-        raise
+        #raise
     finally:
         tbj.close_db()
