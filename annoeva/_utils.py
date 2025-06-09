@@ -8,8 +8,11 @@ YAML file handling, and terminal output formatting.
 import glob
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
-
+from typing import Any, Dict
+import psutil
+import os
+import signal
+import time
 # Third-party imports
 import yaml
 from colorama import Back, Fore, Style
@@ -175,4 +178,37 @@ def get_annoeva_path() -> str:
         return str(scripts_dir / "annoeva")
     except Exception:
         return "路径未找到"
+
+def kill_process_tree(pid, sig=signal.SIGTERM):
+    try:
+        parent = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return  # 进程已不存在
+
+    try:
+        # 1. 先暂停父进程（防止产生新子进程）
+        parent.suspend()  # 发送SIGSTOP
+        print(f"已暂停父进程 {parent.args}")
+
+        # 2. 获取并终止所有现有子进程
+        children = parent.children(recursive=True)
+        for child in children:
+            try:
+                child.send_signal(sig)
+                print(f"已终止子进程 {child.args}")
+            except psutil.NoSuchProcess:
+                pass
+
+        # 3. 等待子进程退出（可选）
+        time.sleep(0.5)  # 给子进程时间退出
+
+        # 4. 最后终止父进程
+        parent.send_signal(sig)
+        print(f"已终止父进程 {parent.args}")
+
+        # 5. 恢复父进程（如果还没退出）以确保它能处理信号
+        parent.resume()  # 发送SIGCONT
+    except psutil.NoSuchProcess:
+        pass  # 进程已退出
+    
 

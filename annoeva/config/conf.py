@@ -5,6 +5,7 @@ import subprocess
 import importlib.resources
 from pathlib import Path
 import os
+import sys
 from typing import Optional
 from pathlib import Path
 import yaml

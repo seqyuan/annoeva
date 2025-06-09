@@ -1,13 +1,14 @@
 from dataclasses import dataclass
+import pandas as pd
 from pandas import Series
 import os
 import subprocess
 import datetime
 import psutil
-from annoeva._utils import _get_yaml_data, generate_shell, decorate_shell
+from annoeva._utils import generate_shell, decorate_shell
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf
-
+from annoeva._utils import get_annoeva_path
 
 
 @dataclass 
@@ -25,12 +26,12 @@ class Project:
         data (str): Data status [Y|N|err]
         autoconf (str): Auto-config status [Y|N|err]
         worksh (str): Work shell script path
-        pid (str): Process ID of running job
+        pid (int): Process ID of running job
         p_args (str): Process arguments
         stime (str): Start time of process
         etime (str): End time of process
         pstat (str): Process status [run|done|err|-]
-        run_num (str): Number of times the project has been run
+        run_num (int): Number of times the project has been run
     """
     user: str
     proid: str
@@ -41,12 +42,12 @@ class Project:
     data: str
     autoconf: str
     worksh: str
-    pid: str
+    pid: int
     p_args: str
     stime: str
     etime: str
     pstat: str
-    run_num: str
+    run_num: int
 
     @classmethod
     def from_series(cls, series: Series) -> 'Project':
@@ -68,12 +69,12 @@ class Project:
             data=series['data'],
             autoconf=series['autoconf'],
             worksh=series['worksh'],
-            pid=series['pid'],
+            pid=int(series['pid']) if not pd.isna(series['pid']) and str(series['pid']).strip().isdigit() else cls.handle_invalid_pid(series['pid']),
             p_args=series['p_args'],
             stime=series['stime'],
             etime=series['etime'],
             pstat=series['pstat'],
-            run_num=series['run_num'],
+            run_num=int(series['run_num']) if str(series['run_num']).strip().isdigit() else 0,
         )
 
     def check_dirstat(self, sqldb: SQLiteDB) -> None:
@@ -212,10 +213,36 @@ class Project:
             with open(f'{shell}.e', "w") as f:
                 f.write('work.sh not found!') 
         
-        sqldb.update_tb_value_sql(self.proid, 'pid', self.pid)
+        # 确保存储为整数
+        sqldb.update_tb_value_sql(self.proid, 'pid', int(self.pid))
         sqldb.update_tb_value_sql(self.proid, 'p_args', self.p_args)
         sqldb.update_tb_value_sql(self.proid, 'stime', self.stime)
         sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
+        sqldb.conn.commit()
+
+    def at_sh_v2(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
+        """Execute the work shell script for the project.
+        
+        Args:
+            sqldb (SQLiteDB): Database connection object
+            analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
+        """
+   
+        if self.autoconf != 'Y':
+            return
+            
+        if self.pstat != '-':
+            return
+
+        os.chdir(f'{self.workdir}/{analysis_dir}')
+        program = get_annoeva_path()
+        proc = subprocess.Popen(f'{program} run -p {self.proid} -w {self.worksh}', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        pid = proc.pid
+        stime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        
+        sqldb.update_tb_value_sql(self.proid, 'pid', pid)
+        sqldb.update_tb_value_sql(self.proid, 'stime', stime)
+        sqldb.update_tb_value_sql(self.proid, 'pstat', 'run')
         sqldb.conn.commit()
 
     def check_work_stat(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
@@ -227,28 +254,18 @@ class Project:
         """
         if self.pstat != "run":
             return
- 
-        need_check = False
-        if self.pid in psutil.pids():
-            ## 这里要判断进程是否存在，需要更改
-            p = psutil.Process(self.pid)
-            if len(p.cmdline()) > 0 and p.cmdline() == self.p_args.split():
-                return
-            else:
-                need_check = True
-        else:
-            need_check = True
 
-        if need_check == False:
+        sign = f'{self.workdir}/{analysis_dir}/work.sh.sign'
+        allpids = psutil.pids()
+        if self.pid not in allpids:
+            if os.path.isfile(sign):
+                self.pstat = 'done'
+            else:
+                self.pstat = 'err'
+            
+            etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
+            sqldb.update_tb_value_sql(self.proid, 'etime', etime)
+            sqldb.conn.commit()
             return
 
-        shell = f'{self.workdir}/{analysis_dir}/work.sh'
-        if os.path.isfile(f'{shell}.sign'):
-            self.pstat = 'done'
-        else:
-            self.pstat = 'err'
-
-        self.etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
-        sqldb.update_tb_value_sql(self.proid, 'etime', self.etime)  # 项目结束时间   
-        sqldb.conn.commit()

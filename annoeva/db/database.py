@@ -1,8 +1,8 @@
 import os
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Optional
-from pandas import read_sql, Series, DataFrame
+from annoeva._utils import kill_process_tree
+from pandas import read_sql, DataFrame
 
 @dataclass
 class SQLiteDB:
@@ -69,7 +69,7 @@ class SQLiteDB:
         autoconf text,
         conf_stde text,
         worksh text,
-        pid text,
+        pid integer,
         p_args text,
         stime text,
         etime text,
@@ -154,15 +154,12 @@ class SQLiteDB:
                 return
                 
             self.cur.execute("DELETE FROM projects WHERE proid = ?", (projectid,))
+            self.conn.commit()
             
             pid = df.loc[0, "pid"]
             if df.loc[0, "pstat"] == 'run' and pid:
-                try:
-                    os.kill(int(pid), 9)
-                except (ProcessLookupError, ValueError):
-                    print(f"Process {pid} not found or invalid")
-                    
-            self.conn.commit()
+                kill_process_tree(pid)
+            
         except sqlite3.Error as e:
             print(f"Database error: {e}")
             self.conn.rollback()

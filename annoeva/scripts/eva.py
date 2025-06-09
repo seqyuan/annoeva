@@ -13,14 +13,13 @@ Features:
 - Project statistics and reporting
 """
 
-import os
 import warnings
 from typing import Optional
 from pathlib import Path
-
+import importlib.resources
 import click
 
-from annoeva.db.update_db import cron, addproject, rerun, stat, dele
+from annoeva.db.update_db import cron, addproject, rerun, stat, dele, run
 from annoeva.config import (
     cronlist,
     personal_config,
@@ -83,16 +82,19 @@ def stat_cli(projectid: Optional[str]) -> None:
 @main.command(name="rerun")
 @click.option('--projectid', '-p', required=True,
               help="Project ID to resubmit")
-def rerun_cli(projectid: str) -> None:
-    """Resubmit a project's analysis jobs.
+@click.option('--all', '-a', is_flag=True,
+              help="rerun from autoconf")
+
+def rerun_cli(projectid: str, all: bool) -> None:
+    """Resubmit a project's analysis jobs, if the project stat is not error.
     
     Args:
         projectid: Identifier of the project to resubmit
         
     This command will re-run the project's analysis pipeline by executing
-    the work_qsubsge.sh script.
+    the work.sh script.
     """
-    rerun(projectid)
+    rerun(projectid, all)
 
 # ------------------------------------------------------------------------------------
 @main.command(name="delete")
@@ -141,6 +143,31 @@ def pautoconf_cli(autoconf_path: str, pipetype: str) -> None:
         click.echo(f"Successfully added autoconf path\n{pipetype}: {autoconf_path}\n{yaml_conf}")
     except Exception as e:
         click.echo(f"Error adding autoconf path: {str(e)}", err=True)
+        
+        
+@main.command(name="conf")
+def conf_cli() -> None:
+    """check config file
+    """
+    with importlib.resources.path("annoeva.config", "evaconf.yaml") as confpath:
+        print(f"配置文件路径: {str(confpath)}")
+        
+        
+@main.command(name="run")
+@click.option('--projectid', '-p', required=True,
+              help="Project ID to resubmit")
+@click.option('--worksh', '-w', required=True,
+              help="work.sh filepath")  
+def run_cli(projectid: str, worksh: str) -> None:
+    """run a project's analysis jobs.
+    
+    Args:
+        projectid: sub_projectid of the project to run
+        
+    This command will run the project's analysis pipeline by executing
+    the work.sh script.
+    """
+    run(projectid, worksh)
 
 
 # ------------------------------------------------------------------------------------

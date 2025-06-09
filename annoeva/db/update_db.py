@@ -1,11 +1,13 @@
-import os
 import sys
 import sqlite3
 from pathlib import Path
 from typing import Optional
-from pandas import read_sql, Series, DataFrame
+import subprocess
+from pandas import read_sql
 from annoeva.db import SQLiteDB
 from .project import Project
+from datetime import datetime
+from annoeva._utils import kill_process_tree
 from annoeva._utils import format_cell
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
@@ -35,7 +37,7 @@ def update_projects_status() -> None:
                 pro.check_info(tbj)
                 pro.check_data(tbj)
                 pro.autoconf_exe(tbj)
-                pro.at_sh(tbj)
+                pro.at_sh_v2(tbj)
                 pro.check_work_stat(tbj)
             except Exception as e:
                 print(f"Error processing project {row['proid']}: {str(e)}")
@@ -108,7 +110,45 @@ def dele(projectid: str) -> None:
     finally:
         tbj.close_db()
 
-def rerun(projectid: str) -> None:
+def rerun(projectid: str, all: bool) -> None:
+    """Reset a project's status to allow rerunning.
+    
+    Args:
+        projectid (str): Unique project identifier to rerun
+        all (bool): Rerun from autoconf
+    Raises:
+        sqlite3.Error: If database operation fails
+    """
+    tbj = SQLiteDB(dbpath=DB_PATH)
+    query = '''
+        SELECT * FROM projects 
+        WHERE proid = ?
+    '''
+    project = read_sql(query, con=tbj.conn, params=(projectid,))
+    if project.shape[0] == 0:
+        print(f"Project {projectid} not found")
+        return
+    else:
+        project = Project.from_series(project.iloc[0])
+        if project.pstat == 'run':
+            kill_process_tree(project.pid)
+    
+    try:
+        tbj.update_tb_value_sql(projectid, 'pstat', '-')
+        tbj.update_tb_value_sql(projectid, 'stime', None)
+        tbj.update_tb_value_sql(projectid, 'etime', None)
+        tbj.update_tb_value_sql(projectid, 'run_num', 2)
+        if all:
+            tbj.update_tb_value_sql(projectid, 'autoconf', 'N')
+            tbj.update_tb_value_sql(projectid, 'conf_stde', None)
+    except sqlite3.Error as e:
+        print(f"Failed to reset project status: {e}")
+        raise
+    finally:
+        tbj.close_db()
+        
+        
+def run(projectid: str, worksh: str) -> None:
     """Reset a project's status to allow rerunning.
     
     Args:
@@ -117,29 +157,34 @@ def rerun(projectid: str) -> None:
     Raises:
         sqlite3.Error: If database operation fails
     """
-    try:
-        tbj = SQLiteDB(dbpath=DB_PATH)
-        tbj.update_tb_value_sql(projectid, 'pstat', '-')
-        bj.update_tb_value_sql(projectid, 'stime', None)
-        bj.update_tb_value_sql(projectid, 'etime', None)
-        tbj.update_tb_value_sql(projectid, 'run_num', 2)
-    except sqlite3.Error as e:
-        print(f"Failed to reset project status: {e}")
-        raise
-    finally:
-        tbj.close_db()
+    stdo = open(f'{worksh}.o', "w")
+    stde = open(f'{worksh}.e', "w")
 
-def main_cron() -> None:
-    """Entry point for cron command line interface."""
-    import argparse
+    proc = subprocess.Popen(f'/bin/sh {worksh}', shell=True, stdout=stdo, stderr=stde)
+    proc.communicate()
     
-    parser = argparse.ArgumentParser(description='Run periodic tasks')
-    parser.add_argument('mode', type=int, choices=[1, 2],
-                       help='Operation mode (1: update status, 2: clean old projects)')
+    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    pstat = 'done' if proc.returncode == 0 else 'err'
     
-    args = parser.parse_args()
-    cron(args.mode)
+    tbj = SQLiteDB(dbpath=DB_PATH)
+    query = '''
+        SELECT * FROM projects 
+        WHERE proid = ?
+    '''
+    project = read_sql(query, con=tbj.conn, params=(projectid,))
+    if project.shape[0] == 0:
+        print(f"Project {projectid} not found")
+        return
+    else:
+        project = Project.from_series(project.iloc[0])
+        if project.pstat == 'run':
+            tbj.update_tb_value_sql(projectid, 'pstat', pstat)
+            tbj.update_tb_value_sql(projectid, 'etime', now)
+        else:
+            pass
 
+    tbj.close_db()
+    
 def stat(projectid: Optional[str] = None) -> None:
     """Display project status information.
     
@@ -161,7 +206,7 @@ def stat(projectid: Optional[str] = None) -> None:
             query = "SELECT * FROM projects WHERE proid = ?"
             df = read_sql(query, con=tbj.conn, params=(projectid,))
             status = df.iloc[0].to_dict()
-            status_str = f"{status['proid']} {status['ptype']}\n{status['worksh']}\nAutoconfig stderr: {status['conf_stde']}\npid: {status['pid']}\nwork.sh stderr: {status['worksh']}.e"
+            status_str = f"{status['proid']} {status['ptype']}\n{status['workdir']}\npid: {status['pid']}\nwork.sh stderr: {status['worksh']}.e"
             print(status_str)
         else:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
