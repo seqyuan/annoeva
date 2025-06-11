@@ -180,35 +180,82 @@ def get_annoeva_path() -> str:
         return "路径未找到"
 
 def kill_process_tree(pid, sig=signal.SIGTERM):
+    """Kill a process tree including all its children.
+    
+    Args:
+        pid: Process ID to kill
+        sig: Signal to send (default: SIGTERM)
+    
+    Returns:
+        bool: True if successful, False otherwise
+    """
     try:
         parent = psutil.Process(pid)
     except psutil.NoSuchProcess:
-        return  # 进程已不存在
+        print(f"进程 {pid} 不存在")
+        return False
 
     try:
-        # 1. 先暂停父进程（防止产生新子进程）
-        parent.suspend()  # 发送SIGSTOP
-        print(f"已暂停父进程 {parent.args}")
-
-        # 2. 获取并终止所有现有子进程
+        # 获取进程信息用于日志（安全地处理args属性）
+        try:
+            # parent_name = parent.name()
+            parent_cmd = ' '.join(parent.cmdline()) if parent.cmdline() else f"PID {pid}"
+        except (psutil.AccessDenied, psutil.NoSuchProcess):
+            parent_cmd = f"PID {pid}"
+        
+        print(f"正在终止进程树: {parent_cmd}")
+        
+        # 获取所有子进程（包括孙进程等）
         children = parent.children(recursive=True)
+        
+        # 先终止所有子进程
         for child in children:
             try:
+                child_name = child.name()
+                child_cmd = ' '.join(child.cmdline()) if child.cmdline() else f"PID {child.pid}"
                 child.send_signal(sig)
-                print(f"已终止子进程 {child.args}")
-            except psutil.NoSuchProcess:
-                pass
-
-        # 3. 等待子进程退出（可选）
-        time.sleep(0.5)  # 给子进程时间退出
-
-        # 4. 最后终止父进程
+                print(f"已发送信号 {sig} 到子进程: {child_cmd}")
+            except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
+                print(f"无法终止子进程: {e}")
+        
+        # 等待子进程退出
+        if children:
+            print("等待子进程退出...")
+            for child in children:
+                try:
+                    child.wait(timeout=2)  # 等待最多5秒
+                except (psutil.TimeoutExpired, psutil.NoSuchProcess):
+                    # 如果超时，强制杀死
+                    try:
+                        child.kill()
+                        print(f"强制杀死子进程 PID {child.pid}")
+                    except psutil.NoSuchProcess:
+                        pass
+        
+        # 最后终止父进程
         parent.send_signal(sig)
-        print(f"已终止父进程 {parent.args}")
-
-        # 5. 恢复父进程（如果还没退出）以确保它能处理信号
-        parent.resume()  # 发送SIGCONT
+        print(f"已发送信号 {sig} 到父进程: {parent_cmd}")
+        
+        # 等待父进程退出
+        try:
+            parent.wait(timeout=2)
+            print(f"进程树已成功终止")
+            return True
+        except psutil.TimeoutExpired:
+            # 如果超时，强制杀死父进程
+            try:
+                parent.kill()
+                print(f"强制杀死父进程 PID {pid}")
+                return True
+            except psutil.NoSuchProcess:
+                print(f"父进程已退出")
+                return True
+                
     except psutil.NoSuchProcess:
-        pass  # 进程已退出
+        print(f"进程 {pid} 在操作过程中已退出")
+        return True
+    except Exception as e:
+        print(f"终止进程树时发生错误: {e}")
+        return False
     
 

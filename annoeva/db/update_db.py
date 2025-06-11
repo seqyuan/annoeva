@@ -228,15 +228,15 @@ def stat(projectid: Optional[str] = None) -> None:
             
             # Define column widths for better alignment
             col_widths = {
-                'proid': 15,
-                'ptype': 10,
-                'dirstat': 8,
-                'info': 8,
-                'data': 8,
-                'autoconf': 10,
+                'proid': 27,
+                'ptype': 25,
+                'dirstat': 7,
+                'info': 4,
+                'data': 4,
+                'autoconf': 8,
                 'stime': 19,
                 'etime': 19,
-                'pstat': 8
+                'pstat': 6
             }
             
             # Print header
