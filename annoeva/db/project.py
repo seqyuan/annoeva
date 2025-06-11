@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-import pandas as pd
 from pandas import Series
 import os
 import subprocess
@@ -25,7 +24,7 @@ class Project:
         info (str): Info file status [Y|N]
         data (str): Data status [Y|N|err]
         autoconf (str): Auto-config status [Y|N|err]
-        worksh (str): Work shell script path
+        worksh (str): work.sh file path
         pid (int): Process ID of running job
         p_args (str): Process arguments
         stime (str): Start time of process
@@ -69,7 +68,7 @@ class Project:
             data=series['data'],
             autoconf=series['autoconf'],
             worksh=series['worksh'],
-            pid=int(series['pid']) if not pd.isna(series['pid']) and str(series['pid']).strip().isdigit() else cls.handle_invalid_pid(series['pid']),
+            pid=series['pid'],
             p_args=series['p_args'],
             stime=series['stime'],
             etime=series['etime'],
@@ -159,7 +158,7 @@ class Project:
 
         tss = subprocess.Popen(f"sh {shell}", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdo, stde = tss.communicate()
-        autoconf_stdout, autoconf_stderr = str(stdo,'utf-8'), str(stde,'utf-8')
+        _, autoconf_stderr = str(stdo,'utf-8'), str(stde,'utf-8')
         prosper = autoconf_stderr.split('\n')
         if len(prosper) >= 2:
             prosper = prosper[-2]
@@ -236,7 +235,7 @@ class Project:
 
         os.chdir(f'{self.workdir}/{analysis_dir}')
         program = get_annoeva_path()
-        proc = subprocess.Popen(f'{program} run -p {self.proid} -w {self.worksh}', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(f'{program} run -p {self.proid} -w {self.workdir}/{analysis_dir}/work.sh', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         pid = proc.pid
         stime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         

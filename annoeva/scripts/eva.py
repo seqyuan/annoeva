@@ -32,7 +32,16 @@ warnings.filterwarnings("ignore")
 
 DB_DIR= str(Path.home() / '.annoeva')  # 数据库路径常量
 
+def get_version():
+    """Get package version dynamically."""
+    import importlib.metadata
+    try:
+        return importlib.metadata.version("annoeva")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
 @click.group()
+@click.version_option(version=get_version(), prog_name="annoeva")
 def main() -> None:
     """Main command group for annoeva CLI.
     
@@ -168,6 +177,17 @@ def run_cli(projectid: str, worksh: str) -> None:
     the work.sh script.
     """
     run(projectid, worksh)
+
+
+@main.command(name="version")
+def version_cli() -> None:
+    """Display annoeva version information."""
+    import importlib.metadata
+    try:
+        version = importlib.metadata.version("annoeva")
+        print(f"annoeva version {version}")
+    except importlib.metadata.PackageNotFoundError:
+        print("annoeva version unknown (package not installed)")
 
 
 # ------------------------------------------------------------------------------------

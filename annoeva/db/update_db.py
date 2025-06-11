@@ -9,6 +9,7 @@ from .project import Project
 from datetime import datetime
 from annoeva._utils import kill_process_tree
 from annoeva._utils import format_cell
+import pandas as pd
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
 
@@ -141,6 +142,8 @@ def rerun(projectid: str, all: bool) -> None:
         if all:
             tbj.update_tb_value_sql(projectid, 'autoconf', 'N')
             tbj.update_tb_value_sql(projectid, 'conf_stde', None)
+            tbj.update_tb_value_sql(projectid, 'run_num', 0)
+        tbj.conn.commit()
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")
         raise
@@ -149,22 +152,25 @@ def rerun(projectid: str, all: bool) -> None:
         
         
 def run(projectid: str, worksh: str) -> None:
-    """Reset a project's status to allow rerunning.
+    """Execute a project's work script and update its status.
     
     Args:
-        projectid (str): Unique project identifier to rerun
+        projectid (str): Unique project identifier
+        worksh (str): Path to the work.sh script
         
     Raises:
         sqlite3.Error: If database operation fails
     """
-    stdo = open(f'{worksh}.o', "w")
-    stde = open(f'{worksh}.e', "w")
-
-    proc = subprocess.Popen(f'/bin/sh {worksh}', shell=True, stdout=stdo, stderr=stde)
-    proc.communicate()
+    # Execute the work script
+    with open(f'{worksh}.o', "w") as stdo, open(f'{worksh}.e', "w") as stde:
+        proc = subprocess.Popen(f'/bin/sh {worksh}', shell=True, stdout=stdo, stderr=stde)
+        proc.communicate()
     
+    # Determine execution status
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     pstat = 'done' if proc.returncode == 0 else 'err'
+    if pstat == 'err':
+        print(f'{worksh}.e')
     
     tbj = SQLiteDB(dbpath=DB_PATH)
     query = '''
@@ -196,6 +202,10 @@ def stat(projectid: Optional[str] = None) -> None:
         ValueError: If projectid is invalid
         sqlite3.Error: If database operation fails
     """
+    # 颜色定义
+    PINK = '\033[38;5;213m'
+    LIGHT_BLUE = '\033[38;5;117m'
+    RESET = '\033[0m'
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         
@@ -206,25 +216,64 @@ def stat(projectid: Optional[str] = None) -> None:
             query = "SELECT * FROM projects WHERE proid = ?"
             df = read_sql(query, con=tbj.conn, params=(projectid,))
             status = df.iloc[0].to_dict()
-            status_str = f"{status['proid']} {status['ptype']}\n{status['workdir']}\npid: {status['pid']}\nwork.sh stderr: {status['worksh']}.e"
+            status_str = f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\npid: {status['pid']}\nwork.sh stderr: {status['worksh']}.e"
             print(status_str)
         else:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
             df = df[['proid', 'ptype', 'dirstat', 'info', 'data', 'autoconf', 'stime', 'etime', 'pstat']]
+            
             if df.shape[0] == 0:
-                print("proid\tptype\tdirstat\tinfo\tdata\tautoconf\tstime\tetime\tpstat")
+                print("No projects found in database.")
                 return
-            import pandas as pd
-            #pd.set_option('display.max_columns', None)
-            pd.set_option('display.max_colwidth', 20)
-            pd.set_option('display.expand_frame_repr', False)
-
-            #for col in df.columns:
-            #    max_width = max(df[col].astype(str).apply(len).max(), len(col))
-                #pd.set_option(f'display.max_colwidth', max_width)
-
-            formatted_df = df.applymap(format_cell)
-            print("\n", formatted_df.to_string(index=False, justify='left'))
+            
+            # Define column widths for better alignment
+            col_widths = {
+                'proid': 15,
+                'ptype': 10,
+                'dirstat': 8,
+                'info': 8,
+                'data': 8,
+                'autoconf': 10,
+                'stime': 19,
+                'etime': 19,
+                'pstat': 8
+            }
+            
+            # Print header
+            header = ""
+            separator = ""
+            for col in df.columns:
+                header += f"{col:<{col_widths[col]}} "
+                separator += "-" * col_widths[col] + " "
+            
+            print(header)
+            print(separator)
+            
+            # Print data rows
+            for _, row in df.iterrows():
+                row_str = ""
+                for col in df.columns:
+                    value = str(row[col]) if pd.notna(row[col]) else ""
+                    # Truncate if too long (before color formatting)
+                    if len(value) > col_widths[col]:
+                        value = value[:col_widths[col]-3] + "..."
+                    # 颜色高亮
+                    color = ""
+                    if col in ("autoconf", "pstat") and value == "err":
+                        color = PINK
+                    elif col == "pstat" and value == "done":
+                        color = LIGHT_BLUE
+                    if color:
+                        value = f"{color}{value}{RESET}"
+                    # Pad with spaces to align (accounting for color codes)
+                    clean_value = value
+                    for code in (PINK, LIGHT_BLUE, RESET):
+                        clean_value = clean_value.replace(code, "")
+                    padding = col_widths[col] - len(clean_value)
+                    if padding > 0:
+                        value += ' ' * padding
+                    row_str += f"{value} "
+                print(row_str)
             
     except sqlite3.Error as e:
         print(f"Database error: {e}")
