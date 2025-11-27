@@ -210,10 +210,10 @@ def run(projectid: str, worksh: str) -> None:
     tbj.close_db()
     
     
-def stat(projectid: Optional[str] = None) -> None:
+def stat(projectid: Optional[str], all: bool) -> None:
     """Display project status information.
     
-    Args:
+    Args:∂
         projectid (Optional[str]): Specific project ID to show details for.
             If None, shows summary status for all projects.
             
@@ -240,16 +240,18 @@ def stat(projectid: Optional[str] = None) -> None:
             print(status_str)
         else:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
-            df = df[
-                df['etime'].isna()
-                | (df['etime'] == '')
-                | pd.to_datetime(df['etime'], errors='coerce').ge(
-                    pd.Timestamp.now() - pd.Timedelta(weeks=2)
-                )
-            ]
             
-            if df.shape[0] > 30:
-                df = df.query('info != "N"')
+            if all == False:
+                df = df[
+                    df['etime'].isna()
+                    | (df['etime'] == '')
+                    | pd.to_datetime(df['etime'], errors='coerce').ge(
+                        pd.Timestamp.now() - pd.Timedelta(weeks=2)
+                    )
+                ]
+                
+                if df.shape[0] > 30:
+                    df = df.query('info != "N"')
             
             df = df[['proid', 'ptype', 'dirstat', 'info', 'data', 'autoconf', 'stime', 'etime', 'pstat']]
             
