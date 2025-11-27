@@ -1,6 +1,8 @@
+import os
 import sys
 import sqlite3
 from pathlib import Path
+from time import sleep
 from typing import Optional
 import subprocess
 from pandas import read_sql
@@ -8,7 +10,7 @@ from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime
 from annoeva._utils import kill_process_tree
-from annoeva._utils import format_cell
+#from annoeva._utils import format_cell
 import pandas as pd
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
@@ -168,11 +170,26 @@ def run(projectid: str, worksh: str) -> None:
     
     # Determine execution status
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    pstat = 'done' if proc.returncode == 0 else 'err'
+    pstat = 'err'
+    
+    import time  # Ensure file system updates are settled
+    time.sleep(3)  
+    
+    if proc.returncode == 0 and os.path.isfile(f'{worksh}.sign'):
+        pstat = 'done'
+    
     if pstat == 'err':
         print(f'{worksh}.e')
     
     tbj = SQLiteDB(dbpath=DB_PATH)
+    try:
+        tbj.update_tb_value_sql(projectid, 'pstat', pstat)
+        tbj.update_tb_value_sql(projectid, 'etime', now)
+    except:
+        print(f"Failed to update project {projectid} status")
+        raise
+    
+    """
     query = '''
         SELECT * FROM projects 
         WHERE proid = ?
@@ -188,8 +205,10 @@ def run(projectid: str, worksh: str) -> None:
             tbj.update_tb_value_sql(projectid, 'etime', now)
         else:
             pass
-
+    """
+    tbj.conn.commit()
     tbj.close_db()
+    
     
 def stat(projectid: Optional[str] = None) -> None:
     """Display project status information.
@@ -215,11 +234,23 @@ def stat(projectid: Optional[str] = None) -> None:
                 
             query = "SELECT * FROM projects WHERE proid = ?"
             df = read_sql(query, con=tbj.conn, params=(projectid,))
+            
             status = df.iloc[0].to_dict()
             status_str = f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\npid: {status['pid']}\nwork.sh stderr: {status['worksh']}.e"
             print(status_str)
         else:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
+            df = df[
+                df['etime'].isna()
+                | (df['etime'] == '')
+                | pd.to_datetime(df['etime'], errors='coerce').ge(
+                    pd.Timestamp.now() - pd.Timedelta(weeks=2)
+                )
+            ]
+            
+            if df.shape[0] > 30:
+                df = df.query('info != "N"')
+            
             df = df[['proid', 'ptype', 'dirstat', 'info', 'data', 'autoconf', 'stime', 'etime', 'pstat']]
             
             if df.shape[0] == 0:

@@ -47,10 +47,11 @@ def main() -> None:
     
     This serves as the entry point for all subcommands.
     """
+    ########### add cron when user run conf command ###########
     
-    personal_config()
-    crnlist = cronlist(confpath=f'{DB_DIR}/annoeva.yaml', program=get_annoeva_path())
-    crnlist.add_cron()
+    #personal_config()
+    #crnlist = cronlist(confpath=f'{DB_DIR}/annoeva.yaml', program=get_annoeva_path())
+    #crnlist.add_cron()
 
 # ------------------------------------------------------------------------------------
 @main.command(name="addproject")
@@ -75,9 +76,11 @@ def addproject_cli(projectid: Optional[str], pipetype: str, workdir: str) -> Non
 
 # ------------------------------------------------------------------------------------
 @main.command(name="stat")
+@click.option('--all', '-a', is_flag=True,
+              help="show all prpjects' statistics")
 @click.option('--projectid', '-p', default=None,
               help="Project ID to show detailed statistics. If not provided, shows summary for all projects")
-def stat_cli(projectid: Optional[str]) -> None:
+def stat_cli(projectid: Optional[str], all: bool) -> None:
     """Display project statistics and status.
     
     Args:
@@ -85,7 +88,7 @@ def stat_cli(projectid: Optional[str]) -> None:
                    stdout/stderr for the specific project. When omitted, shows
                    summary statistics for all monitored projects.
     """
-    stat(projectid)
+    stat(projectid, all)
 
 # ------------------------------------------------------------------------------------
 @main.command(name="rerun")
@@ -104,6 +107,8 @@ def rerun_cli(projectid: str, all: bool) -> None:
     the work.sh script.
     """
     rerun(projectid, all)
+    
+    
 
 # ------------------------------------------------------------------------------------
 @main.command(name="delete")
@@ -160,6 +165,11 @@ def conf_cli() -> None:
     """
     with importlib.resources.path("annoeva.config", "evaconf.yaml") as confpath:
         print(f"配置文件路径: {str(confpath)}")
+        
+    # add cron when user run conf command
+    personal_config()
+    crnlist = cronlist(confpath=f'{DB_DIR}/annoeva.yaml', program=get_annoeva_path())
+    crnlist.add_cron()
         
         
 @main.command(name="run")
