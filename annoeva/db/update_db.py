@@ -138,8 +138,8 @@ def rerun(projectid: str, all: bool) -> None:
     
     try:
         tbj.update_tb_value_sql(projectid, 'pstat', '-')
-        tbj.update_tb_value_sql(projectid, 'stime', None)
-        tbj.update_tb_value_sql(projectid, 'etime', None)
+        tbj.update_tb_value_sql(projectid, 'stime', '')
+        tbj.update_tb_value_sql(projectid, 'etime', '')
         tbj.update_tb_value_sql(projectid, 'run_num', 2)
         if all:
             tbj.update_tb_value_sql(projectid, 'autoconf', 'N')
@@ -243,7 +243,7 @@ def stat(projectid: Optional[str], all: bool) -> None:
             
             if all == False:
                 df = df[
-                    df['etime'].isna()
+                    pd.isna(df['etime'])
                     | (df['etime'] == '')
                     | pd.to_datetime(df['etime'], errors='coerce').ge(
                         pd.Timestamp.now() - pd.Timedelta(weeks=2)

@@ -104,7 +104,7 @@ def get_config_autoconf(ptype: str = 'scrna') -> Path:
     if os.path.isfile(user_config):
         conf = _get_yaml_data(user_config)
         if 'autoconf' in conf:
-            if ptype in conf['autoconf']:
+            if conf['autoconf'] is not None and ptype in conf['autoconf']:
                 return conf['autoconf'][ptype]
     
     # 优先级2：包内默认配置文件
