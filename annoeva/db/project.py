@@ -3,11 +3,15 @@ from pandas import Series
 import os
 import subprocess
 import datetime
+import time
 import psutil
 from annoeva._utils import generate_shell, decorate_shell
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf
 from annoeva._utils import get_annoeva_path
+
+
+WORK_STAT_FINALIZE_GRACE_SECONDS = 5
 
 
 @dataclass 
@@ -235,14 +239,54 @@ class Project:
 
         os.chdir(f'{self.workdir}/{analysis_dir}')
         program = get_annoeva_path()
-        proc = subprocess.Popen(f'{program} run -p {self.proid} -w {self.workdir}/{analysis_dir}/work.sh', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        pid = proc.pid
-        stime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        worksh = f'{self.workdir}/{analysis_dir}/work.sh'
+        command = [program, 'run', '-p', self.proid, '-w', worksh]
+        proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.pid = proc.pid
+        self.p_args = ' '.join(command)
+        self.worksh = worksh
+        self.stime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        self.pstat = 'run'
         
-        sqldb.update_tb_value_sql(self.proid, 'pid', pid)
-        sqldb.update_tb_value_sql(self.proid, 'stime', stime)
-        sqldb.update_tb_value_sql(self.proid, 'pstat', 'run')
+        sqldb.update_tb_value_sql(self.proid, 'pid', self.pid)
+        sqldb.update_tb_value_sql(self.proid, 'p_args', self.p_args)
+        sqldb.update_tb_value_sql(self.proid, 'worksh', self.worksh)
+        sqldb.update_tb_value_sql(self.proid, 'stime', self.stime)
+        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
         sqldb.conn.commit()
+
+    def _get_current_pstat(self, sqldb: SQLiteDB) -> str:
+        sqldb.cur.execute("SELECT pstat FROM projects WHERE proid = ?", (self.proid,))
+        row = sqldb.cur.fetchone()
+        if row is None:
+            return self.pstat
+        return row[0]
+
+    def _process_matches_worksh(self, pid: int, worksh: str) -> bool:
+        if not pid:
+            return False
+        try:
+            proc = psutil.Process(pid)
+            cmdline = proc.cmdline()
+        except psutil.NoSuchProcess:
+            return False
+        except psutil.AccessDenied:
+            return psutil.pid_exists(pid)
+
+        cmd = ' '.join(cmdline)
+        return worksh in cmd or os.path.abspath(worksh) in cmd
+
+    def _find_running_worksh_pid(self, worksh: str) -> int:
+        worksh_abs = os.path.abspath(worksh)
+        for proc in psutil.process_iter(['pid', 'cmdline']):
+            try:
+                cmdline = proc.info.get('cmdline') or []
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            cmd = ' '.join(cmdline)
+            if worksh in cmd or worksh_abs in cmd:
+                return proc.info['pid']
+        return 0
 
     def check_work_stat(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
         """Check and update the work status of the project.
@@ -255,16 +299,45 @@ class Project:
             return
 
         sign = f'{self.workdir}/{analysis_dir}/work.sh.sign'
-        allpids = psutil.pids()
-        if self.pid not in allpids:
-            if os.path.isfile(sign):
-                self.pstat = 'done'
-            else:
-                self.pstat = 'err'
-            
+        worksh = self.worksh or f'{self.workdir}/{analysis_dir}/work.sh'
+        try:
+            pid = int(self.pid)
+        except (TypeError, ValueError):
+            pid = None
+
+        if pid and self._process_matches_worksh(pid, worksh):
+            return
+
+        running_pid = self._find_running_worksh_pid(worksh)
+        if running_pid:
+            if running_pid != pid:
+                self.pid = running_pid
+                sqldb.update_tb_value_sql(self.proid, 'pid', self.pid)
+                sqldb.conn.commit()
+            return
+
+        if os.path.isfile(sign):
+            self.pstat = 'done'
             etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
             sqldb.update_tb_value_sql(self.proid, 'etime', etime)
             sqldb.conn.commit()
             return
 
+        time.sleep(WORK_STAT_FINALIZE_GRACE_SECONDS)
+        if self._get_current_pstat(sqldb) != 'run':
+            return
+
+        if (pid and self._process_matches_worksh(pid, worksh)) or self._find_running_worksh_pid(worksh):
+            return
+
+        if os.path.isfile(sign):
+            self.pstat = 'done'
+        else:
+            self.pstat = 'err'
+
+        etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
+        sqldb.update_tb_value_sql(self.proid, 'etime', etime)
+        sqldb.conn.commit()
+        return

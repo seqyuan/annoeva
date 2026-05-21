@@ -11,7 +11,7 @@ The package includes:
 - Project statistics and reporting
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.9"
 __author__ = "Zan Yuan <yfinddream@gmail.com>"
 __license__ = "MIT"
 
