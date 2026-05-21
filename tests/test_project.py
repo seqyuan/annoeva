@@ -76,6 +76,60 @@ def test_at_sh_v2_tracks_annoeva_run_process(monkeypatch, tmp_path):
     assert dict((name, value) for _, name, value in db.updates)["pstat"] == "run"
 
 
+def test_autoconf_exe_writes_stdout_and_stderr_files(monkeypatch, tmp_path):
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+    autoconf_sh = analysis_dir / "autoconf.sh"
+
+    def fake_generate_shell(shell, content):
+        autoconf_sh.write_text(
+            "#!/bin/sh\n"
+            "echo autoconf stdout\n"
+            "echo autoconf stderr 1>&2\n"
+            "echo Live_long_and_prosper 1>&2\n",
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: "/bin/true")
+    monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
+
+    db = DummyDB()
+    project = make_project(tmp_path)
+    project.autoconf = "N"
+    project.run_num = 1
+
+    project.autoconf_exe(db)
+
+    assert (analysis_dir / "autoconf.sh.o").read_text(encoding="utf-8") == "autoconf stdout\n"
+    assert (analysis_dir / "autoconf.sh.e").read_text(encoding="utf-8") == (
+        "autoconf stderr\nLive_long_and_prosper\n"
+    )
+    updates = dict((name, value) for _, name, value in db.updates)
+    assert updates["autoconf"] == "Y"
+    assert updates["conf_stde"] == str(analysis_dir / "autoconf.sh.e")
+
+
+def test_autoconf_exe_writes_output_files_when_program_is_missing(monkeypatch, tmp_path):
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+
+    monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: None)
+
+    db = DummyDB()
+    project = make_project(tmp_path)
+    project.autoconf = "N"
+
+    project.autoconf_exe(db)
+
+    assert (analysis_dir / "autoconf.sh.o").read_text(encoding="utf-8") == ""
+    assert (analysis_dir / "autoconf.sh.e").read_text(encoding="utf-8") == (
+        "autoconf program not found!\n"
+    )
+    updates = dict((name, value) for _, name, value in db.updates)
+    assert updates["autoconf"] == "err"
+    assert updates["conf_stde"] == str(analysis_dir / "autoconf.sh.e")
+
+
 def test_check_work_stat_marks_err_when_pid_is_missing_without_sign(monkeypatch, tmp_path):
     analysis_dir = tmp_path / "Analysis"
     analysis_dir.mkdir()

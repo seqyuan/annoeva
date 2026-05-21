@@ -132,6 +132,8 @@ class Project:
             analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
         """
         shell = f'{self.workdir}/{analysis_dir}/autoconf.sh'
+        conf_stdout = f'{shell}.o'
+        conf_stderr = f'{shell}.e'
 
         if self.autoconf == 'Y':
             return
@@ -140,9 +142,11 @@ class Project:
             if aufoconf_programe is None:
                 self.autoconf = 'err'
                 sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
-                sqldb.update_tb_value_sql(self.proid, 'conf_stde', f'{shell}.e')
+                sqldb.update_tb_value_sql(self.proid, 'conf_stde', conf_stderr)
                 sqldb.conn.commit()
-                with open(f'{shell}.e', 'w') as f:
+                with open(conf_stdout, 'w'):
+                    pass
+                with open(conf_stderr, 'w') as f:
                     f.write(f'autoconf program not found!\n')
                 return
 
@@ -152,17 +156,22 @@ class Project:
             except Exception as e:
                 self.autoconf = 'err'
                 sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
-                sqldb.update_tb_value_sql(self.proid, 'conf_stde', f'{shell}.e')
+                sqldb.update_tb_value_sql(self.proid, 'conf_stde', conf_stderr)
                 sqldb.conn.commit()
-                with open(f'{shell}.e', 'w') as f:
+                with open(conf_stdout, 'w'):
+                    pass
+                with open(conf_stderr, 'w') as f:
                     f.write(f'{e}\n')
                 return
         else:
             return
 
-        tss = subprocess.Popen(f"sh {shell}", shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        stdo, stde = tss.communicate()
-        _, autoconf_stderr = str(stdo,'utf-8'), str(stde,'utf-8')
+        with open(conf_stdout, "w") as stdo, open(conf_stderr, "w") as stde:
+            tss = subprocess.Popen(f"sh {shell}", shell=True, stdout=stdo, stderr=stde)
+            tss.communicate()
+
+        with open(conf_stderr, encoding='utf-8', errors='replace') as stde:
+            autoconf_stderr = stde.read()
         prosper = autoconf_stderr.split('\n')
         if len(prosper) >= 2:
             prosper = prosper[-2]
@@ -176,12 +185,10 @@ class Project:
             self.autoconf = 'Y'
         else:
             self.autoconf = 'err'
-            with open(f'{shell}.e', 'w') as f:
-                f.write(f'{autoconf_stderr}\n')
             
 
         sqldb.update_tb_value_sql(self.proid, 'autoconf', self.autoconf)
-        sqldb.update_tb_value_sql(self.proid, 'conf_stde', f'{shell}.e')
+        sqldb.update_tb_value_sql(self.proid, 'conf_stde', conf_stderr)
         sqldb.conn.commit()
 
     def at_sh(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
