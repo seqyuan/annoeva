@@ -364,10 +364,12 @@ def rerun(projectid: str, all: bool) -> None:
                 return
         # C20: a live autoconf worker must not keep writing into a reset
         # project directory.
+        killed_conf = False
         if project.autoconf == 'running':
             if kill_autoconf_worker(projectid) == FAILED:
                 print(f"无法终止项目 {projectid} 的 autoconf worker，rerun 中止")
                 return
+            killed_conf = True
 
         # Remove stale artifacts from the previous run.
         for suffix in ('.sign', '.o', '.e'):
@@ -382,6 +384,16 @@ def rerun(projectid: str, all: bool) -> None:
         tbj.update_tb_value_sql(projectid, 'pid', 0)
         tbj.update_tb_value_sql(projectid, 'p_args', '')
         tbj.update_tb_value_sql(projectid, 'run_num', 2)
+        # conf_pid is a worker IDENTITY, not history: left stale, `stat -p`
+        # shows a pid that has nothing to do with the project until the
+        # next claim overwrites it.
+        tbj.update_tb_value_sql(projectid, 'conf_pid', 0)
+        if killed_conf and not all:
+            # We just killed a config worker mid-flight. Leaving autoconf at
+            # 'running' makes the next scan probe a dead pid, judge 'err' and
+            # fire a FIRST-err alert for a state rerun itself created.
+            # (--all already resets autoconf to 'N' below.)
+            tbj.update_tb_value_sql(projectid, 'autoconf', 'N')
         if all:
             tbj.update_tb_value_sql(projectid, 'dirstat', 'N')
             tbj.update_tb_value_sql(projectid, 'info', 'N')
