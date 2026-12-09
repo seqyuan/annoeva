@@ -1,4 +1,5 @@
 import socket
+import re
 from dataclasses import dataclass
 from annoeva._utils import _get_yaml_data
 import subprocess
@@ -63,28 +64,61 @@ class cronlist(object):
                     sys.exit(1)
 
     def add_cron(self):
-        p = subprocess.Popen('crontab -l', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        stdoutput,erroutput = p.communicate()
-        crontable = str(stdoutput,'utf-8').split('\n')
-        need_addcron = 1
-        for line in crontable:
-            if line.find(f'{os.path.basename(self.program)} cron'.format()) > 0:
-                need_addcron = 0
-        if need_addcron == 1:
-            #run cron project per 2 hours
-            line = f'*/18 * * * * {self.program} cron -m 1'
-            crontable.append(line)
-            #run rm finished projects in per 1 months
-            line = f'0 0 1 * * {self.program} cron -m 2'
-            crontable.append(line)
+        """Register/upgrade the two annoeva crontab lines (B12/§2.3).
 
-            pipe = os.popen('crontab', 'w')
-            for line in crontable:
-                if line == '':
-                    continue
-                pipe.write(line+'\n')
-            pipe.flush()
-            pipe.close()
+        Detection uses stable '# annoeva:cron:N' markers with in-place
+        replacement; legacy unmarked 'annoeva cron -m N' lines are
+        rewritten to the current command (free upgrade migration), so
+        repeated `conf` never appends duplicates.
+        """
+        if not self.program:
+            sys.stderr.write("未提供 annoeva 可执行入口，拒绝修改 crontab\n")
+            return
+        p = subprocess.Popen('crontab -l', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        stdoutput, erroutput = p.communicate()
+        crontable = str(stdoutput, 'utf-8').split('\n')
+
+        marker1, marker2 = '# annoeva:cron:1', '# annoeva:cron:2'
+        line1 = f'*/18 * * * * {self.program} cron -m 1   {marker1}'
+        line2 = f'0 0 1 * * {self.program} cron -m 2   {marker2}'
+        legacy1 = re.compile(r'(annoeva|annoeva\.scripts\.eva)\s+cron\s+-m\s+1\b')
+        legacy2 = re.compile(r'(annoeva|annoeva\.scripts\.eva)\s+cron\s+-m\s+2\b')
+
+        newtable = []
+        found1 = found2 = changed = False
+        for line in crontable:
+            if marker1 in line:
+                found1 = True
+                changed = changed or line != line1
+                newtable.append(line1)
+            elif marker2 in line:
+                found2 = True
+                changed = changed or line != line2
+                newtable.append(line2)
+            elif legacy1.search(line):
+                found1 = changed = True
+                newtable.append(line1)
+            elif legacy2.search(line):
+                found2 = changed = True
+                newtable.append(line2)
+            else:
+                newtable.append(line)
+        if not found1:
+            newtable.append(line1)
+            changed = True
+        if not found2:
+            newtable.append(line2)
+            changed = True
+        if not changed:
+            return
+
+        pipe = os.popen('crontab', 'w')
+        for line in newtable:
+            if line == '':
+                continue
+            pipe.write(line + '\n')
+        pipe.flush()
+        pipe.close()
 
 def get_autoconf_timeout(default: int = 600) -> int:
     """Read autoconf_timeout_seconds from user config; fallback to default.

@@ -7,6 +7,9 @@ YAML file handling, and terminal output formatting.
 # Standard library imports
 import glob
 import os
+import shlex
+import shutil
+import sys
 from pathlib import Path
 from typing import Any, Dict
 import psutil
@@ -45,7 +48,7 @@ def generate_shell(shell: str, content: str, finish_string: str = "Live_long_and
         f.write(content + ' && ' + '\\\n')
         f.write('echo -e \"\\n\"==========end at : `date -d today +"%Y-%m-%d %H:%M:%S"` ========== && \\\n')
         f.write('echo -e \"\\n\"' + finish_string + ' 1>&2 && \\\n')
-        f.write('echo ' + finish_string + ' > ' + shell + '.sign\n')
+        f.write('echo ' + finish_string + ' > ' + shlex.quote(shell + '.sign') + '\n')
         f.write('sleep 10s')
 
 def decorate_shell(shell: str, finish_string: str = "Live_long_and_prosper") -> None:
@@ -86,7 +89,7 @@ def decorate_shell(shell: str, finish_string: str = "Live_long_and_prosper") -> 
         f.write(content + ' && ' + '\\\n')
         f.write('echo -e \"\\n\"==========end at : `date -d today +"%Y-%m-%d %H:%M:%S"` ========== && \\\n')
         f.write('echo -e \"\\n\"' + finish_string + ' 1>&2 && \\\n')
-        f.write('echo ' + finish_string + ' > ' + shell + '.sign\n')
+        f.write('echo ' + finish_string + ' > ' + shlex.quote(shell + '.sign') + '\n')
         f.write('sleep 10s')
 
 
@@ -178,14 +181,37 @@ def same_len(strings: Any, lens: int) -> str:
         return strings + ' ' * (lens - len(strings))
     return strings[:lens]
 
-def get_annoeva_path() -> str:
-    try:
-        from importlib.metadata import distribution
-        dist = distribution("annoeva")  # 替换为你的包名
-        scripts_dir = Path(dist.locate_file("")).parent.parent.parent / "bin"
-        return str(scripts_dir / "annoeva")
-    except Exception:
-        return "路径未找到"
+def get_annoeva_argv() -> list:
+    """argv for invoking annoeva from the CURRENT interpreter (B12).
+
+    Preferred: [sys.executable, '-m', 'annoeva.scripts.eva'] — binds the
+    running interpreter, immune to conda/venv/pipx layout guessing and
+    PATH picking the wrong environment. Fallback: absolute console
+    script found via which(). Raises instead of returning a placeholder
+    string that would be executed as a command.
+    """
+    if sys.executable:
+        return [sys.executable, '-m', 'annoeva.scripts.eva']
+    found = shutil.which('annoeva')
+    if found:
+        return [found]
+    raise RuntimeError("无法定位 annoeva 可执行入口（sys.executable 与 PATH 均不可用）")
+
+
+def get_annoeva_cron_cmd() -> str:
+    """Shell command string for crontab lines (B12/§2.3).
+
+    Preferred: absolute console script path (stable across interpreter
+    changes); fallback: shlex-joined '-m' invocation (sys.executable may
+    contain spaces). Raises on total failure so callers refuse to write
+    a broken crontab.
+    """
+    found = shutil.which('annoeva')
+    if found:
+        return shlex.quote(found)
+    if sys.executable:
+        return shlex.join([sys.executable, '-m', 'annoeva.scripts.eva'])
+    raise RuntimeError("无法定位 annoeva 可执行入口，拒绝写入 crontab")
 
 def cmdline_matches_worksh(cmdline, worksh: str, proc=None) -> bool:
     """Identity check: does this cmdline belong to a process running worksh?

@@ -69,7 +69,7 @@ def test_at_sh_v2_tracks_annoeva_run_process(monkeypatch, tmp_path):
         def __init__(self, *args, **kwargs):
             popen_calls.append((args, kwargs))
 
-    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: ["/usr/local/bin/annoeva"])
     monkeypatch.setattr("annoeva.db.project.subprocess.Popen", FakePopen)
 
     db = DummyDB()
@@ -234,7 +234,7 @@ def test_at_sh_v2_does_not_launch_when_claim_fails(monkeypatch, tmp_path):
     def fail_popen(*args, **kwargs):
         raise AssertionError("work.sh must not be launched when the claim fails")
 
-    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: ["/usr/local/bin/annoeva"])
     monkeypatch.setattr("annoeva.db.project.subprocess.Popen", fail_popen)
 
     db = DummyDB()
@@ -252,7 +252,7 @@ def test_at_sh_v2_releases_claim_when_popen_fails(monkeypatch, tmp_path):
     def broken_popen(*args, **kwargs):
         raise OSError("spawn failed")
 
-    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: ["/usr/local/bin/annoeva"])
     monkeypatch.setattr("annoeva.db.project.subprocess.Popen", broken_popen)
 
     db = DummyDB()
@@ -641,7 +641,7 @@ def test_autoconf_sh_chain_contains_decosh(monkeypatch, tmp_path):
         (analysis_dir / "autoconf.sh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
 
     monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: "/bin/true")
-    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: ["/usr/local/bin/annoeva"])
     monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
 
     db = DummyDB()
@@ -679,7 +679,7 @@ def test_manual_autoconf_sh_produces_decorated_worksh(monkeypatch, tmp_path):
     fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IEXEC)
 
     monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: f"sh {prog}")
-    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: str(fake_bin))
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: [str(fake_bin)])
 
     db = DummyDB()
     project = make_project(tmp_path)

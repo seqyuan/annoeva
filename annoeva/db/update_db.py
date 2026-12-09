@@ -187,17 +187,23 @@ def addproject(projectid: str, pipetype: str, workdir: str) -> None:
     Raises:
         sqlite3.Error: If database operation fails
     """
+    tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         tbj.insert_tb_sql(projectid, pipetype, workdir)
     except ValueError as e:
         print(f"无法添加项目: {e}")
         return
+    except sqlite3.IntegrityError:
+        # B2: friendly message instead of a raw traceback
+        print(f"项目 {projectid} 已存在，如需重跑请用 annoeva rerun -p {projectid}")
+        return
     except sqlite3.Error as e:
         print(f"Failed to add project: {e}")
         raise
     finally:
-        tbj.close_db()
+        if tbj:
+            tbj.close_db()
 
 def dele(projectid: str) -> None:
     """Delete a project from the database.
@@ -208,6 +214,7 @@ def dele(projectid: str) -> None:
     Raises:
         sqlite3.Error: If database operation fails
     """
+    tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         tbj.delete_project(projectid)
@@ -215,7 +222,8 @@ def dele(projectid: str) -> None:
         print(f"Failed to delete project: {e}")
         raise
     finally:
-        tbj.close_db()
+        if tbj:
+            tbj.close_db()
 
 def rerun(projectid: str, all: bool) -> None:
     """Reset a project's status to allow rerunning.
@@ -307,9 +315,10 @@ def run(projectid: str, worksh: str) -> None:
     if os.path.isfile(worksh):
         decorate_shell(worksh)
 
-    # Execute the work script
+    # Execute the work script (B7: argv list, no shell string — spaced
+    # paths safe, and the script path is an exact cmdline token for B6)
     with open(f'{worksh}.o', "w") as stdo, open(f'{worksh}.e', "w") as stde:
-        proc = subprocess.Popen(f'/bin/sh {worksh}', shell=True, stdout=stdo, stderr=stde)
+        proc = subprocess.Popen(['/bin/sh', worksh], stdout=stdo, stderr=stde)
         proc.communicate()
     
     # Determine execution status
@@ -389,7 +398,7 @@ def doctor() -> None:
 def stat(projectid: Optional[str], all: bool) -> None:
     """Display project status information.
     
-    Args:∂
+    Args:
         projectid (Optional[str]): Specific project ID to show details for.
             If None, shows summary status for all projects.
             
@@ -401,6 +410,7 @@ def stat(projectid: Optional[str], all: bool) -> None:
     PINK = '\033[38;5;213m'
     LIGHT_BLUE = '\033[38;5;117m'
     RESET = '\033[0m'
+    tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         
@@ -410,9 +420,13 @@ def stat(projectid: Optional[str], all: bool) -> None:
                 
             query = "SELECT * FROM projects WHERE proid = ?"
             df = read_sql(query, con=tbj.conn, params=(projectid,))
+            if df.shape[0] == 0:
+                print(f"Project {projectid} not found")
+                return
             
             status = df.iloc[0].to_dict()
-            status_str = f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\npid: {status['pid']}\nwork.sh stderr: {status['worksh']}.e"
+            worksh = status['worksh'] or f"{status['workdir']}/Analysis/work.sh"
+            status_str = f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\npid: {status['pid']}\nwork.sh stderr: {worksh}.e"
             print(status_str)
         else:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
@@ -488,5 +502,6 @@ def stat(projectid: Optional[str], all: bool) -> None:
         print(f"Database error: {e}")
         #raise
     finally:
-        tbj.close_db()
+        if tbj:
+            tbj.close_db()
 

@@ -25,7 +25,7 @@ from annoeva.config import (
     personal_config,
     add_config_autoconf
 )
-from annoeva._utils import get_annoeva_path, decorate_shell
+from annoeva._utils import get_annoeva_cron_cmd, decorate_shell
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
@@ -55,7 +55,7 @@ def main() -> None:
 
 # ------------------------------------------------------------------------------------
 @main.command(name="addproject")
-@click.option('--projectid', '-p', default=None,
+@click.option('--projectid', '-p', required=True,
               help="Unique project identifier (e.g., 'XS05KF23080-21')")
 @click.option('--pipetype', '-t', default='scrna',
               help="Pipeline type (default: 'scrna')")
@@ -168,7 +168,12 @@ def conf_cli() -> None:
         
     # add cron when user run conf command
     personal_config()
-    crnlist = cronlist(confpath=f'{DB_DIR}/annoeva.yaml', program=get_annoeva_path())
+    try:
+        program = get_annoeva_cron_cmd()
+    except RuntimeError as e:
+        click.echo(str(e), err=True)
+        return
+    crnlist = cronlist(confpath=f'{DB_DIR}/annoeva.yaml', program=program)
     crnlist.add_cron()
         
         

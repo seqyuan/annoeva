@@ -97,7 +97,7 @@ def test_at_sh_v2_does_not_pollute_cwd(monkeypatch, tmp_path):
         def __init__(self, *args, **kwargs):
             captured.update(kwargs)
 
-    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: ["/usr/local/bin/annoeva"])
     monkeypatch.setattr("annoeva.db.project.subprocess.Popen", FakePopen)
     before = os.getcwd()
     make_project(tmp_path).at_sh_v2(DummyDB())
