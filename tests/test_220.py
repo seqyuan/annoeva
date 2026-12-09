@@ -234,3 +234,145 @@ def test_autoconf_run_writes_config_error_to_stderr_log(monkeypatch, tmp_path):
     assert updates["autoconf"] == "err"
     content = (tmp_path / "Analysis" / "autoconf.sh.e").read_text(encoding="utf-8")
     assert "配置读取失败" in content and "配置文件损坏" in content
+
+
+# ---------------------------------------------------------------------------
+# E-series patch (reviewer follow-up on 2.2.0 batch)
+# ---------------------------------------------------------------------------
+
+
+def test_e2_hook_runs_in_own_session(monkeypatch, tmp_path):
+    """Even a rogue 'kill 0' inside the hook cannot reach annoeva's group."""
+    hook = tmp_path / "hook.sh"
+    hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    hook.chmod(0o755)
+    conf = tmp_path / "conf.yaml"
+    conf.write_text(f"kill_hook:\n  scrna: {hook}\n", encoding="utf-8")
+    monkeypatch.setattr(conf_mod, "CONF_PATH", str(conf))
+    captured = {}
+    real_run = conf_mod.subprocess.run
+
+    def spy_run(argv, **kw):
+        captured.update(kw)
+        return real_run(argv, **kw)
+
+    monkeypatch.setattr(conf_mod.subprocess, "run", spy_run)
+    conf_mod.run_kill_hook("scrna", "P1", str(tmp_path), "")
+    assert captured.get("start_new_session") is True
+
+
+def test_e4_missing_crontab_binary_is_readable(monkeypatch, tmp_path, capsys):
+    def no_crontab(*a, **k):
+        raise FileNotFoundError("crontab")
+
+    monkeypatch.setattr(conf_mod.subprocess, "Popen", no_crontab)
+    conf_mod.cronlist(confpath=str(tmp_path / "annoeva.yaml"),
+                      program="/usr/local/bin/annoeva").add_cron()
+    assert "未找到 crontab 命令" in capsys.readouterr().err
+
+
+def test_e5_cron_finalized_done_clears_dedup(monkeypatch, tmp_path):
+    sent = []
+    conf = tmp_path / "conf.yaml"
+    conf.write_text("webhook:\n  url: https://example.com/hook\n", encoding="utf-8")
+    monkeypatch.setattr(notify, "CONF_PATH", str(conf))
+
+    class _Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(notify.urllib.request, "urlopen",
+                        lambda *a, **k: sent.append(a) or _Ctx())
+    dbpath = str(tmp_path / "projects.db")
+    analysis = tmp_path / "Analysis"
+    analysis.mkdir()
+    (analysis / "work.sh.sign").write_text("Live_long_and_prosper\n", encoding="utf-8")
+    db = SQLiteDB(dbpath=dbpath)
+    db.insert_tb_sql("P1", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P1", "pstat", "run")
+    db.update_tb_value_sql("P1", "pid", 999999999)
+    db.close_db()
+
+    notify.notify_error("P1", "scrna", str(tmp_path), "work", "/no/log")
+    # cron-side finalization (check_work_stat), not run()
+    db = SQLiteDB(dbpath=dbpath)
+    try:
+        from annoeva.db.project import Project
+        from pandas import read_sql
+        pro = Project.from_series(read_sql(
+            "SELECT * FROM projects WHERE proid='P1'", con=db.conn).iloc[0])
+        pro.check_work_stat(db)
+    finally:
+        db.close_db()
+    assert notify.notify_error("P1", "scrna", str(tmp_path), "work", "/no/log") is True
+    assert len(sent) == 2
+
+
+def test_e6_invalid_interval_refuses_crontab(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(conf_mod, "SCAN_INTERVAL_SECONDS", 5400)  # */90 invalid
+    writes = []
+    monkeypatch.setattr(conf_mod.subprocess, "run",
+                        lambda *a, **k: writes.append(1))
+    conf_mod.cronlist(confpath=str(tmp_path / "annoeva.yaml"),
+                      program="/usr/local/bin/annoeva").add_cron()
+    assert writes == []
+    assert "非法" in capsys.readouterr().err
+
+
+def test_e7_crontab_read_pins_lc_all_c(monkeypatch, tmp_path):
+    captured = {}
+
+    class FakePopen:
+        returncode = 1
+
+        def __init__(self, *a, **k):
+            captured.update(k)
+
+        def communicate(self):
+            return (b"", b"no crontab for user")
+
+    monkeypatch.setattr(conf_mod.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(conf_mod.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(returncode=0, stderr=b""))
+    conf_mod.cronlist(confpath=str(tmp_path / "annoeva.yaml"),
+                      program="/usr/local/bin/annoeva").add_cron()
+    assert captured.get("env", {}).get("LC_ALL") == "C"
+
+
+def test_e9_sigkill_permission_error_is_failed(monkeypatch, tmp_path):
+    import subprocess as sp
+    from annoeva._utils import kill_worksh_tree, FAILED
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("#!/bin/sh\nsleep 15\n:\n", encoding="utf-8")
+    proc = sp.Popen(["sh", str(worksh)], start_new_session=True)
+    try:
+        time.sleep(0.3)
+        import annoeva._utils as u
+        real_killpg = os.killpg
+
+        def denied_killpg(pgid, sig):
+            if sig == 0:
+                return real_killpg(pgid, 0)  # stay "alive" through the grace
+            raise PermissionError("not permitted")
+
+        monkeypatch.setattr(u.os, "killpg", denied_killpg)
+        monkeypatch.setattr(u, "kill_process_tree", lambda *a, **k: False)
+        assert kill_worksh_tree(proc.pid, str(worksh)) == FAILED
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_e10_null_conf_pid_displays_dash(monkeypatch, tmp_path, capsys):
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    db = SQLiteDB(dbpath=dbpath)
+    db.insert_tb_sql("P1", "scrna", str(tmp_path))  # conf_pid NULL
+    db.close_db()
+    update_db.stat("P1", all=False)
+    out = capsys.readouterr().out
+    assert "conf_pid: -" in out
+    assert "conf_pid: None" not in out and "conf_pid: nan" not in out

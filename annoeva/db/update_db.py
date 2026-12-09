@@ -352,7 +352,9 @@ def rerun(projectid: str, all: bool) -> None:
             # no local process, but SGE jobs may still be burning hours
             # (the exact B8 orphan scenario). 0 means 'no local process'.
             verified = resolve_worksh_pid(project.pid, worksh)
-            run_kill_hook(project.ptype, project.proid, project.workdir, verified or 0)
+            # E2: '' not 0 — `kill 0` would signal annoeva's own group
+            run_kill_hook(project.ptype, project.proid, project.workdir,
+                          verified if verified else '')
             result = kill_worksh_tree(project.pid, worksh)
             if result == FAILED:
                 print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
@@ -632,12 +634,15 @@ def stat(projectid: Optional[str], all: bool) -> None:
             
             status = df.iloc[0].to_dict()
             worksh = status['worksh'] or f"{status['workdir']}/Analysis/work.sh"
-            # C22: worker-ization made autoconf='running' a common stuck
+            # E10: legacy rows have NULL conf_pid — show '-', not 'None'
+            conf_pid = status.get('conf_pid')
+            conf_pid_disp = int(conf_pid) if pd.notna(conf_pid) and conf_pid else '-'
+            # D8/D14: worker-ization made autoconf='running' a common stuck
             # state — show it, its worker pid, and the relevant log tail.
             status_str = (
                 f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\n"
                 f"pstat: {status['pstat']}  autoconf: {status['autoconf']}\n"
-                f"pid: {status['pid']}  conf_pid: {status.get('conf_pid')}\n"
+                f"pid: {status['pid']}  conf_pid: {conf_pid_disp}\n"
                 f"work.sh stderr: {worksh}.e")
             print(status_str)
             if status['pstat'] == 'err':

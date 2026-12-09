@@ -229,7 +229,9 @@ class SQLiteDB:
                 # D6: hook contract is (proid, workdir); pid is a hint.
                 # Call unconditionally — SGE orphans outlive local procs.
                 verified = resolve_worksh_pid(pid, worksh)
-                run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"], verified or 0)
+                # E2: '' not 0 — `kill 0` would signal annoeva's own group
+                run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"],
+                              verified if verified else '')
                 result = kill_worksh_tree(pid, worksh)
                 if result == FAILED:
                     print(f"无法终止项目 {projectid} 的运行进程，删除中止"

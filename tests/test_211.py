@@ -171,7 +171,7 @@ def test_two_hour_stall_alerts_once(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_hook_called_with_pid_zero_when_no_local_process(monkeypatch, tmp_path):
+def test_hook_called_with_empty_pid_when_no_local_process(monkeypatch, tmp_path):
     marker = tmp_path / "hook_args.txt"
     hook = tmp_path / "hook.sh"
     hook.write_text(f'#!/bin/sh\necho "$@" > {marker}\n', encoding="utf-8")
@@ -190,8 +190,11 @@ def test_hook_called_with_pid_zero_when_no_local_process(monkeypatch, tmp_path):
 
     update_db.rerun("P1", all=False)
 
+    # E2: the sentinel is '' (kill '' errors), NEVER '0' (kill 0 signals
+    # the caller's whole process group). sh echo drops the empty arg, so
+    # the marker has exactly 2 fields.
     args = marker.read_text().split()
-    assert args[0] == "P1" and args[2] == "0"
+    assert args == ["P1", str(tmp_path)]
 
 
 # ---------------------------------------------------------------------------

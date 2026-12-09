@@ -18,7 +18,9 @@ import json
 import os
 import socket
 import time
+import fcntl
 import urllib.request
+from contextlib import contextmanager
 from typing import Optional
 
 from annoeva._utils import _get_yaml_data
@@ -126,21 +128,36 @@ def _dedup_hit(key: str, window_seconds: int) -> bool:
     return time.time() - float(_dedup_load().get(key, 0)) < window_seconds
 
 
+@contextmanager
+def _dedup_lock():
+    """E5: serialize load-modify-save so a concurrent clear cannot be
+    'resurrected' by an in-flight record (and vice versa)."""
+    os.makedirs(os.path.dirname(NOTIFY_DEDUP_PATH), exist_ok=True)
+    with open(NOTIFY_DEDUP_PATH + '.lock', 'w') as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
 def _dedup_record(key: str) -> None:
     """D1: record ONLY after a successful send — a failed webhook must
     not consume the quota and silence the next 24h."""
-    state = _dedup_load()
-    state[key] = time.time()
-    _dedup_save(state)
+    with _dedup_lock():
+        state = _dedup_load()
+        state[key] = time.time()
+        _dedup_save(state)
 
 
 def dedup_clear(key: str) -> None:
     """D1: a state transition (rerun / done / autoconf Y) starts a NEW
     attempt — its failure deserves a fresh alert, not the old window."""
-    state = _dedup_load()
-    if key in state:
-        del state[key]
-        _dedup_save(state)
+    with _dedup_lock():
+        state = _dedup_load()
+        if key in state:
+            del state[key]
+            _dedup_save(state)
 
 
 def notify_text_dedup(text: str, key: str, window_seconds: int) -> bool:

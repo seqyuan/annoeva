@@ -87,7 +87,22 @@ class cronlist(object):
         if not self.program:
             sys.stderr.write("未提供 annoeva 可执行入口，拒绝修改 crontab\n")
             return
-        p = subprocess.Popen(['crontab', '-l'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # E6: */N needs 1 <= N <= 59 — an out-of-range minute step makes
+        # the crontab line silently invalid.
+        interval_min = SCAN_INTERVAL_SECONDS // 60
+        if not 1 <= interval_min <= 59:
+            sys.stderr.write(f"SCAN_INTERVAL_SECONDS={SCAN_INTERVAL_SECONDS} 非法（分钟步长需在 1..59），拒绝修改 crontab\n")
+            return
+        # E4: missing crontab binary must be a readable error, not a
+        # FileNotFoundError traceback (shell=True used to mask it as 127).
+        # E7: LC_ALL=C pins the 'no crontab' message language.
+        try:
+            p = subprocess.Popen(['crontab', '-l'], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE,
+                                 env=dict(os.environ, LC_ALL='C'))
+        except FileNotFoundError:
+            sys.stderr.write("未找到 crontab 命令，无法注册定时任务\n")
+            return
         stdoutput, erroutput = p.communicate()
         # D2: a failed READ must never be treated as an empty table —
         # installing our two lines would wipe all of the user's other
@@ -105,7 +120,7 @@ class cronlist(object):
         if os.environ.get('ANNOEVA_HOME'):
             # D12: the normalized absolute value, never the raw env string
             env_prefix = f'env ANNOEVA_HOME={shlex.quote(ANNOEVA_HOME)} '
-        line1 = f'*/{SCAN_INTERVAL_SECONDS // 60} * * * * {env_prefix}{self.program} cron -m 1   {marker1}'
+        line1 = f'*/{interval_min} * * * * {env_prefix}{self.program} cron -m 1   {marker1}'
         # C2: 00:00 collides with */18 (which fires at :00) every month;
         # 03:07 never collides, so the monthly cleanup actually runs.
         line2 = f'7 3 1 * * {env_prefix}{self.program} cron -m 2   {marker2}'
@@ -187,20 +202,23 @@ def get_kill_hook(ptype: str = 'scrna'):
 
 
 def run_kill_hook(ptype: str, proid: str, workdir: str, pid) -> None:
-    """Invoke the kill hook BEFORE the local kill (B8/D6).
+    """Invoke the kill hook BEFORE the local kill (B8/D6/E2).
 
-    Hook argv: <hook...> <proid> <workdir> <pid>. The hook's real contract
-    is (proid, workdir) — it locates scheduler jobs by those; pid is a
-    HINT and may be 0 (no local process, e.g. after a node reboot while
-    SGE jobs keep running). Called unconditionally when pstat='run'.
-    Failure semantics: warn and continue with the local kill.
+    Hook argv: <hook...> <proid> <workdir> <pid-hint>. The hook's real
+    contract is (proid, workdir); the pid hint may be an EMPTY STRING
+    when no local process exists — never '0': `kill 0` signals the
+    caller's entire process group (E2). Hooks must treat an empty pid
+    as 'locate jobs by proid/workdir'.
+    The hook runs in its OWN session so even a rogue `kill 0` inside it
+    cannot reach annoeva's group. Failure: warn and continue.
     """
     hook = get_kill_hook(ptype)
     if not hook:
         return
     try:
         argv = shlex.split(str(hook)) + [str(proid), str(workdir), str(pid)]
-        r = subprocess.run(argv, timeout=60, capture_output=True)
+        r = subprocess.run(argv, timeout=60, capture_output=True,
+                           start_new_session=True)
         if r.returncode != 0:
             err = r.stderr.decode(errors='replace')[:200]
             print(f"kill_hook 退出码 {r.returncode}（警告，继续本地 kill）: {err}")

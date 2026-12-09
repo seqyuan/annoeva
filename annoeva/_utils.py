@@ -412,7 +412,11 @@ def _kill_verified(target: int, matches, sig=signal.SIGTERM) -> str:
     try:
         os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
-        pass
+        return KILLED
+    except (PermissionError, OSError):
+        return FAILED  # E9: could not escalate — do not claim success
+    # SIGKILL was delivered; it cannot be blocked. Survivors at this
+    # point are zombies awaiting reaping, not live pipelines.
     return KILLED
 
 

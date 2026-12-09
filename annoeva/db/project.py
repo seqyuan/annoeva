@@ -8,7 +8,7 @@ import sys
 import datetime
 import time
 import psutil
-from annoeva._utils import (generate_shell, decorate_shell, kill_process_tree,
+from annoeva._utils import (generate_shell, kill_process_tree,
                             cmdline_matches_worksh, cmdline_matches_autoconf)
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf, get_autoconf_timeout
@@ -216,8 +216,8 @@ class Project:
             print(f'{self.proid}: work.sh 正在执行，拒绝重新生成配置（本次尝试不产生日志）')
             if sqldb.finalize_autoconf_sql(self.proid, 'err', os.getpid()):
                 self.autoconf = 'err'
-                if not retry:
-                    notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
+                # E3: no alert here — the previous .e is an unrelated
+                # root cause; a refusal is a wait, not a new failure.
             return
 
         # Preserve the previous attempt's logs before generate_shell
@@ -345,6 +345,8 @@ class Project:
             sqldb.conn.commit()
             if changed:
                 self.autoconf = value
+                if value == 'Y':
+                    dedup_clear(f'{self.proid}:autoconf')  # E5: cron path too
             return changed
 
         if os.path.isfile(sign):
@@ -506,6 +508,7 @@ class Project:
             sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
             sqldb.update_tb_value_sql(self.proid, 'etime', etime)
             sqldb.conn.commit()
+            dedup_clear(f'{self.proid}:work')  # E5: cron-finalized done too
             return
 
         time.sleep(WORK_STAT_FINALIZE_GRACE_SECONDS)
@@ -524,6 +527,8 @@ class Project:
         sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
         sqldb.update_tb_value_sql(self.proid, 'etime', etime)
         sqldb.conn.commit()
+        if self.pstat == 'done':
+            dedup_clear(f'{self.proid}:work')  # E5
         if self.pstat == 'err':
             # run -> err is by definition a transition (this method only
             # processes pstat='run'); run() notifies only when IT finalized,
