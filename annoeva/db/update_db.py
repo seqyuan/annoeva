@@ -115,10 +115,9 @@ def update_projects_status() -> None:
     tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
-        # We hold the exclusive cron lock, so any 'running' autoconf claim
-        # is a leftover from a crashed run; reset it to allow retry.
-        tbj.cur.execute("UPDATE projects SET autoconf = 'N' WHERE autoconf = 'running'")
-        tbj.conn.commit()
+        # Batch 4: the old unconditional running->N reset is GONE — a
+        # 'running' autoconf may be a live external worker; stale claims
+        # converge via check_autoconf_stat (probe + sign + grace).
         query = '''
             SELECT * FROM projects 
             WHERE pstat IN ('run', '-')
@@ -134,7 +133,8 @@ def update_projects_status() -> None:
                     ('dirstat', pro.check_dirstat),
                     ('info', pro.check_info),
                     ('data', pro.check_data),
-                    ('autoconf', pro.autoconf_exe),
+                    ('autoconf', pro.autoconf_launch),
+                    ('autoconf_stat', pro.check_autoconf_stat),
                     ('launch', pro.at_sh_v2),
                     ('stat', pro.check_work_stat),
                 ):
@@ -369,6 +369,50 @@ def rerun(projectid: str, all: bool) -> None:
         tbj.close_db()
         
         
+def autoconf_worker(projectid: str, retry: bool = False, force: bool = False) -> None:
+    """Execute a project's autoconf under its per-project autoconf flock.
+
+    Batch 4: launched by cron (autoconf_launch) or manually via
+    `annoeva autoconf -p X`. Duplicate-execution defenses mirror run():
+    atomic claim + local-disk flock + ownership-guarded finalization.
+    A free flock proves any previous executor is dead, so taking over a
+    stale 'running' claim is safe without polling.
+    """
+    tbj = None
+    try:
+        tbj = SQLiteDB(dbpath=DB_PATH)
+        df = read_sql("SELECT * FROM projects WHERE proid = ?",
+                      con=tbj.conn, params=(projectid,))
+        if df.shape[0] == 0:
+            print(f"Project {projectid} not found")
+            return
+        pro = Project.from_series(df.iloc[0])
+        if pro.autoconf == 'Y':
+            print(f"项目 {projectid} autoconf 已完成，无需执行")
+            return
+        if pro.pstat == 'run' and not force:
+            print(f"项目 {projectid} 分析进行中，拒绝重新生成配置（如确需请加 --force）")
+            return
+        safe = re.sub(r'[^\w.-]', '_', str(projectid))  # N2
+        with cron_lock(os.path.join(LOCKS_DIR, f'{safe}.autoconf.lock')) as acquired:
+            if not acquired:
+                print(f"项目 {projectid} 的 autoconf 正在执行，本次退出")
+                return
+            if pro.autoconf != 'running':
+                if not tbj.claim_tb_value_sql(projectid, 'autoconf', 'running', ['N', 'err']):
+                    print(f"项目 {projectid} 状态已变更，本次退出")
+                    return
+                retry = pro.autoconf == 'err'
+            tbj.update_tb_value_sql(projectid, 'conf_pid', os.getpid())
+            tbj.conn.commit()
+            pro.conf_pid = os.getpid()
+            pro.autoconf = 'running'
+            pro.autoconf_run(tbj, retry=retry)
+    finally:
+        if tbj:
+            tbj.close_db()
+
+
 def run(projectid: str, worksh: str, force: bool = False) -> None:
     """Execute a project's work script under a per-project exclusive lock.
 

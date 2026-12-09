@@ -7,7 +7,8 @@ import subprocess
 import datetime
 import time
 import psutil
-from annoeva._utils import generate_shell, decorate_shell, kill_process_tree, cmdline_matches_worksh
+from annoeva._utils import (generate_shell, decorate_shell, kill_process_tree,
+                            cmdline_matches_worksh, cmdline_matches_autoconf)
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf, get_autoconf_timeout
 from annoeva._utils import get_annoeva_argv
@@ -57,6 +58,7 @@ class Project:
     etime: str
     pstat: str
     run_num: int
+    conf_pid: int = 0  # batch 4: autoconf worker pid (ownership guard)
 
     @classmethod
     def from_series(cls, series: Series) -> 'Project':
@@ -84,6 +86,9 @@ class Project:
             etime=series['etime'],
             pstat=series['pstat'],
             run_num=int(series['run_num']) if str(series['run_num']).strip().isdigit() else 0,
+            conf_pid=(int(series['conf_pid'])
+                      if 'conf_pid' in series and str(series['conf_pid']).strip().isdigit()
+                      else 0),
         )
 
     def check_dirstat(self, sqldb: SQLiteDB) -> None:
@@ -136,74 +141,88 @@ class Project:
             sqldb.update_tb_value_sql(self.proid, 'data', self.data)
             sqldb.conn.commit()
 
-    def autoconf_exe(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
-        """Execute auto-configuration for the project.
-        
-        Args:
-            sqldb (SQLiteDB): Database connection object
-            analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
+    def autoconf_launch(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
+        """Claim autoconf and launch a detached worker (batch 4).
+
+        The cron scan no longer executes autoconf.sh synchronously: a
+        hung/slow autoconf only affects its own project, never the scan
+        (and the cron lock). Mirrors at_sh_v2: claim -> Popen -> record
+        conf_pid. Completion is detected by check_autoconf_stat.
+        """
+        if self.autoconf in ('Y', 'running'):
+            return
+        if self.info != 'Y' or self.data != 'Y':
+            return
+        if self.pstat == 'run':
+            return  # never regenerate config under a running analysis
+        if not sqldb.claim_tb_value_sql(self.proid, 'autoconf', 'running', ['N', 'err']):
+            return
+        retry_flags = ['--retry'] if self.autoconf == 'err' else []
+        command = [*get_annoeva_argv(), 'autoconf', '-p', self.proid, *retry_flags]
+        wrapper_log = f'{self.workdir}/{analysis_dir}/wrapper.log'
+        try:
+            if os.path.getsize(wrapper_log) > WRAPPER_LOG_MAX_BYTES:
+                os.replace(wrapper_log, wrapper_log + '.1')
+        except OSError:
+            pass
+        try:
+            with open(wrapper_log, 'a') as logf:
+                proc = subprocess.Popen(command, stdout=logf, stderr=logf,
+                                        cwd=f'{self.workdir}/{analysis_dir}',
+                                        start_new_session=True)
+        except Exception:
+            # release the claim so the next pass can retry
+            sqldb.update_tb_value_sql(self.proid, 'autoconf', 'N')
+            sqldb.conn.commit()
+            raise
+        self.conf_pid = proc.pid
+        self.autoconf = 'running'
+        sqldb.update_tb_value_sql(self.proid, 'conf_pid', proc.pid)
+        sqldb.conn.commit()
+
+    def autoconf_run(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis',
+                     retry: bool = False) -> None:
+        """Worker-side autoconf execution (batch 4).
+
+        Runs inside `annoeva autoconf -p X` under the per-project
+        autoconf flock; finalization is ownership-guarded
+        (autoconf='running' AND conf_pid=getpid()), exactly like run().
+        retry=True suppresses the first-err notification (the transition
+        already happened on a previous attempt).
         """
         shell = f'{self.workdir}/{analysis_dir}/autoconf.sh'
         conf_stdout = f'{shell}.o'
         conf_stderr = f'{shell}.e'
 
-        if self.autoconf == 'Y':
+        # Preserve the previous attempt's logs before generate_shell
+        # wipes autoconf.sh.* and this attempt overwrites .o/.e.
+        self._rotate_autoconf_logs(f'{self.workdir}/{analysis_dir}')
+        aufoconf_programe = get_config_autoconf(self.ptype)
+        if aufoconf_programe is None:
+            with open(conf_stdout, 'w'):
+                pass
+            with open(conf_stderr, 'w') as f:
+                f.write('autoconf program not found!\n')
+            self._finalize_autoconf(sqldb, 'err', conf_stderr, retry)
             return
-        if self.info == "Y" and self.data == 'Y':
-            # Atomic claim: only one concurrent cron pass may execute
-            # autoconf.sh for this project. 'err' stays retryable; a stale
-            # 'running' claim from a crashed run is reset at scan start
-            # (see update_projects_status, protected by the cron file lock).
-            if not sqldb.claim_tb_value_sql(self.proid, 'autoconf', 'running', ['N', 'err']):
-                return
-            # Preserve the previous attempt's logs before generate_shell
-            # wipes autoconf.sh.* and this attempt overwrites .o/.e.
-            self._rotate_autoconf_logs(f'{self.workdir}/{analysis_dir}')
-            # Notify only on the FIRST transition into 'err'; silent on
-            # retries of an already-err autoconf (no 18-minute spam).
-            was_err = self.autoconf == 'err'
-            aufoconf_programe = get_config_autoconf(self.ptype)
-            if aufoconf_programe is None:
-                self.autoconf = 'err'
-                sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
-                sqldb.update_tb_value_sql(self.proid, 'conf_stde', conf_stderr)
-                sqldb.conn.commit()
-                with open(conf_stdout, 'w'):
-                    pass
-                with open(conf_stderr, 'w') as f:
-                    f.write(f'autoconf program not found!\n')
-                if not was_err:
-                    notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
-                return
 
-            # Wrap work.sh inside autoconf.sh itself: even a MANUAL
-            # `sh autoconf.sh` then produces a decorated work.sh (sign
-            # write, timing header). If decosh fails the whole && chain
-            # fails -> no marker/sign -> autoconf 'err', never a raw launch.
-            # run()'s idempotent decorate remains a backstop for autoconf.sh
-            # files generated by older versions without this line.
-            # B7: shlex.split/join keeps composite program commands
-            # (e.g. 'sh /path/prog.sh') working AND quotes spaced paths.
-            annoeva_argv = get_annoeva_argv()
-            worksh = f'{self.workdir}/{analysis_dir}/work.sh'
-            prog_argv = shlex.split(str(aufoconf_programe))
-            content = (shlex.join([*prog_argv, '-in', f'{self.workdir}/{analysis_dir}', '-t', self.ptype])
-                       + ' && ' + shlex.join([*annoeva_argv, 'decosh', worksh]))
-            try:
-                generate_shell(shell, content)
-            except Exception as e:
-                self.autoconf = 'err'
-                sqldb.update_tb_value_sql(self.proid, 'autoconf', 'err')
-                sqldb.update_tb_value_sql(self.proid, 'conf_stde', conf_stderr)
-                sqldb.conn.commit()
-                with open(conf_stdout, 'w'):
-                    pass
-                with open(conf_stderr, 'w') as f:
-                    f.write(f'{e}\n')
-                if not was_err:
-                    notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
-                return
-        else:
+        # Wrap work.sh inside autoconf.sh itself (decosh): even a MANUAL
+        # `sh autoconf.sh` produces a decorated work.sh; a decosh failure
+        # fails the whole && chain -> no sign -> 'err', never a raw launch.
+        # B7: shlex keeps composite commands working AND quotes spaces.
+        annoeva_argv = get_annoeva_argv()
+        worksh = f'{self.workdir}/{analysis_dir}/work.sh'
+        prog_argv = shlex.split(str(aufoconf_programe))
+        content = (shlex.join([*prog_argv, '-in', f'{self.workdir}/{analysis_dir}', '-t', self.ptype])
+                   + ' && ' + shlex.join([*annoeva_argv, 'decosh', worksh]))
+        try:
+            generate_shell(shell, content)
+        except Exception as e:
+            with open(conf_stdout, 'w'):
+                pass
+            with open(conf_stderr, 'w') as f:
+                f.write(f'{e}\n')
+            self._finalize_autoconf(sqldb, 'err', conf_stderr, retry)
             return
 
         timeout_seconds = get_autoconf_timeout(AUTOCONF_TIMEOUT_SECONDS)
@@ -213,35 +232,97 @@ class Project:
             try:
                 tss.communicate(timeout=timeout_seconds)
             except subprocess.TimeoutExpired:
-                # B3: a hung autoconf must not block the cron scan (and
-                # the cron lock) forever. Kill the tree, reap the parent
-                # (no zombie), then fall through to the 'err' verdict.
+                # B3 insurance, now worker-side: a hung autoconf only
+                # hurts this project; kill the tree, reap, verdict err.
                 kill_process_tree(tss.pid)
                 tss.communicate()
                 stde.write(f"\nautoconf timeout after {timeout_seconds}s; process tree killed\n")
                 stde.flush()
                 timed_out = True
 
-        # Success is determined by the sign file written by generate_shell's
-        # && chain (same convention as work.sh), NOT by parsing stderr:
-        # any late/async stderr line after the marker used to break the
-        # penultimate-line check and flip a successful run to 'err'.
-        # generate_shell removes stale autoconf.sh.* (incl. .sign) before
-        # each attempt, so a present sign always belongs to this attempt.
+        # Sign-file verdict (same convention as work.sh); generate_shell
+        # wipes stale autoconf.sh.* each attempt, so a present sign
+        # always belongs to this attempt.
         if not timed_out and os.path.isfile(f'{shell}.sign'):
             if self.run_num == 0:
-                worksh = f'{self.workdir}/{analysis_dir}/work.sh'
-                decorate_shell(worksh)
-            self.autoconf = 'Y'
+                decorate_shell(worksh)  # idempotent backstop; decosh did it
+            value = 'Y'
         else:
-            self.autoconf = 'err'
-            
+            value = 'err'
+        self._finalize_autoconf(sqldb, value, conf_stderr, retry)
 
-        sqldb.update_tb_value_sql(self.proid, 'autoconf', self.autoconf)
+    def _finalize_autoconf(self, sqldb: SQLiteDB, value: str,
+                           conf_stderr: str, retry: bool) -> None:
+        """Ownership-guarded finalization + transition-only notification."""
+        finalized = sqldb.finalize_autoconf_sql(self.proid, value, os.getpid())
         sqldb.update_tb_value_sql(self.proid, 'conf_stde', conf_stderr)
         sqldb.conn.commit()
-        if self.autoconf == 'err' and not was_err:
-            notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
+        if finalized:
+            self.autoconf = value
+            if value == 'err' and not retry:
+                notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
+
+    def _get_current_autoconf(self, sqldb: SQLiteDB) -> str:
+        sqldb.cur.execute("SELECT autoconf FROM projects WHERE proid = ?", (self.proid,))
+        row = sqldb.cur.fetchone()
+        return row[0] if row is not None else self.autoconf
+
+    def _autoconf_worker_alive(self, pid: int) -> bool:
+        if pid:
+            try:
+                proc = psutil.Process(pid)
+                if cmdline_matches_autoconf(proc.cmdline(), self.proid):
+                    return True
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        for proc in psutil.process_iter(['pid', 'cmdline']):
+            try:
+                cmdline = proc.info.get('cmdline') or []
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            if cmdline_matches_autoconf(cmdline, self.proid):
+                return True
+        return False
+
+    def check_autoconf_stat(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
+        """Finalize stale 'running' autoconf (batch 4, mirrors check_work_stat).
+
+        Worker alive -> wait; sign present -> Y; grace + DB recheck ->
+        err. The conditional UPDATE's rowcount decides notification, so
+        the worker and this method are naturally exclusive (exactly one
+        notification). Also replaces the old unconditional running->N
+        reset: a live external worker must never be reset.
+        """
+        if self.autoconf != 'running':
+            return
+        sign = f'{self.workdir}/{analysis_dir}/autoconf.sh.sign'
+
+        if self._autoconf_worker_alive(self.conf_pid):
+            return
+
+        def _finalize(value):
+            sqldb.cur.execute(
+                "UPDATE projects SET autoconf = ? WHERE proid = ? AND autoconf = 'running'",
+                (value, self.proid))
+            changed = sqldb.cur.rowcount == 1
+            sqldb.conn.commit()
+            if changed:
+                self.autoconf = value
+            return changed
+
+        if os.path.isfile(sign):
+            _finalize('Y')
+            return
+
+        time.sleep(WORK_STAT_FINALIZE_GRACE_SECONDS)
+        if self._get_current_autoconf(sqldb) != 'running':
+            return
+        if self._autoconf_worker_alive(self.conf_pid):
+            return
+        value = 'Y' if os.path.isfile(sign) else 'err'
+        if _finalize(value) and value == 'err':
+            notify_error(self.proid, self.ptype, self.workdir, 'autoconf',
+                         f'{self.workdir}/{analysis_dir}/autoconf.sh.e')
 
     def _rotate_autoconf_logs(self, analysis_path: str) -> None:
         """Preserve previous autoconf logs under timestamped names.

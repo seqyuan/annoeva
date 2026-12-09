@@ -23,6 +23,12 @@ class DummyDB:
         if name == "pstat":
             self.current_pstat = value
 
+    def finalize_autoconf_sql(self, proid, value, pid):
+        if self.state.get("autoconf") != "running":
+            return False
+        self.update_tb_value_sql(proid, "autoconf", value)
+        return True
+
     def claim_tb_value_sql(self, proid, name, new_value, expected_values):
         if self.claim_result is not None:
             return self.claim_result
@@ -111,11 +117,12 @@ def test_autoconf_exe_writes_stdout_and_stderr_files(monkeypatch, tmp_path):
     monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
 
     db = DummyDB()
+    db.state["autoconf"] = "running"
     project = make_project(tmp_path)
-    project.autoconf = "N"
+    project.autoconf = "running"
     project.run_num = 1
 
-    project.autoconf_exe(db)
+    project.autoconf_run(db)
 
     assert (analysis_dir / "autoconf.sh.o").read_text(encoding="utf-8") == "autoconf stdout\n"
     assert (analysis_dir / "autoconf.sh.e").read_text(encoding="utf-8") == (
@@ -133,10 +140,11 @@ def test_autoconf_exe_writes_output_files_when_program_is_missing(monkeypatch, t
     monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: None)
 
     db = DummyDB()
+    db.state["autoconf"] = "running"
     project = make_project(tmp_path)
-    project.autoconf = "N"
+    project.autoconf = "running"
 
-    project.autoconf_exe(db)
+    project.autoconf_run(db)
 
     assert (analysis_dir / "autoconf.sh.o").read_text(encoding="utf-8") == ""
     assert (analysis_dir / "autoconf.sh.e").read_text(encoding="utf-8") == (
@@ -280,10 +288,11 @@ def _run_autoconf_with_script(monkeypatch, tmp_path, script_body):
     monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
 
     db = DummyDB()
+    db.state["autoconf"] = "running"
     project = make_project(tmp_path)
-    project.autoconf = "N"
+    project.autoconf = "running"
     project.run_num = 1
-    project.autoconf_exe(db)
+    project.autoconf_run(db)
     return db, analysis_dir
 
 
@@ -372,21 +381,21 @@ def test_autoconf_log_history_is_capped(monkeypatch, tmp_path):
         assert f.read() == "latest attempt\n"
 
 
-def test_autoconf_exe_skips_when_claim_fails(monkeypatch, tmp_path):
+def test_autoconf_launch_skips_when_claim_fails(monkeypatch, tmp_path):
     analysis_dir = tmp_path / "Analysis"
     analysis_dir.mkdir()
 
-    def fail_generate_shell(*args, **kwargs):
-        raise AssertionError("autoconf.sh must not run when the claim fails")
+    def fail_popen(*args, **kwargs):
+        raise AssertionError("worker must not launch when the claim fails")
 
-    monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: "/bin/true")
-    monkeypatch.setattr("annoeva.db.project.generate_shell", fail_generate_shell)
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: ["/usr/local/bin/annoeva"])
+    monkeypatch.setattr("annoeva.db.project.subprocess.Popen", fail_popen)
 
     db = DummyDB()
     db.claim_result = False
     project = make_project(tmp_path)
     project.autoconf = "N"
-    project.autoconf_exe(db)
+    project.autoconf_launch(db)
 
     assert db.updates == []
 
@@ -645,9 +654,10 @@ def test_autoconf_sh_chain_contains_decosh(monkeypatch, tmp_path):
     monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
 
     db = DummyDB()
+    db.state["autoconf"] = "running"
     project = make_project(tmp_path)
-    project.autoconf = "N"
-    project.autoconf_exe(db)
+    project.autoconf = "running"
+    project.autoconf_run(db)
 
     assert f"&& /usr/local/bin/annoeva decosh {analysis_dir}/work.sh" in captured[0]
 
@@ -682,10 +692,11 @@ def test_manual_autoconf_sh_produces_decorated_worksh(monkeypatch, tmp_path):
     monkeypatch.setattr("annoeva.db.project.get_annoeva_argv", lambda: [str(fake_bin)])
 
     db = DummyDB()
+    db.state["autoconf"] = "running"
     project = make_project(tmp_path)
-    project.autoconf = "N"
+    project.autoconf = "running"
     project.run_num = 1  # cron-side decorate disabled
-    project.autoconf_exe(db)
+    project.autoconf_run(db)
 
     content = worksh.read_text(encoding="utf-8")
     assert "Live_long_and_prosper" in content and f"{worksh}.sign" in content

@@ -137,20 +137,21 @@ def test_autoconf_notifies_first_err_but_not_retries(monkeypatch, tmp_path):
     )
     _failing_autoconf(monkeypatch, tmp_path)
 
-    # First failure: N -> err, notify once.
+    # First failure: running -> err, notify once.
     db = DummyDB()
+    db.state["autoconf"] = "running"
     project = make_project(tmp_path)
-    project.autoconf = "N"
-    project.autoconf_exe(db)
+    project.autoconf = "running"
+    project.autoconf_run(db, retry=False)
     assert len(calls) == 1
     assert calls[0][3] == "autoconf"
 
-    # Retry of an already-err autoconf: silent.
+    # Retry of an already-err autoconf (--retry): silent.
     db2 = DummyDB()
-    db2.state["autoconf"] = "err"
+    db2.state["autoconf"] = "running"
     project2 = make_project(tmp_path)
-    project2.autoconf = "err"
-    project2.autoconf_exe(db2)
+    project2.autoconf = "running"
+    project2.autoconf_run(db2, retry=True)
     assert len(calls) == 1
 
 

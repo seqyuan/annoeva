@@ -266,6 +266,23 @@ def cmdline_matches_worksh(cmdline, worksh: str, proc=None) -> bool:
     return False
 
 
+def cmdline_matches_autoconf(cmdline, proid) -> bool:
+    """Identity check for an autoconf worker process (batch 4).
+
+    Worker argv contains 'autoconf' plus the adjacent pair ('-p', proid).
+    Token-level, same philosophy as cmdline_matches_worksh.
+    """
+    if not cmdline or not proid:
+        return False
+    if 'autoconf' not in cmdline:
+        return False
+    proid = str(proid)
+    for i in range(len(cmdline) - 1):
+        if cmdline[i] == '-p' and cmdline[i + 1] == proid:
+            return True
+    return False
+
+
 def resolve_worksh_pid(pid, worksh: str) -> int:
     """Return the identity-verified pid running worksh, or 0.
 

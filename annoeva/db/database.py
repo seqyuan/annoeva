@@ -6,7 +6,8 @@ from pandas import read_sql, DataFrame
 
 VALID_COLUMNS = ['id', 'user', 'proid', 'ptype', 'workdir', 'dirstat',
                  'info', 'data', 'autoconf', 'conf_stde', 'worksh',
-                 'pid', 'p_args', 'stime', 'etime', 'pstat', 'run_num']
+                 'pid', 'p_args', 'stime', 'etime', 'pstat', 'run_num',
+                 'conf_pid']
 
 @dataclass
 class SQLiteDB:
@@ -86,6 +87,13 @@ class SQLiteDB:
 
         try:
             self.cur.execute(crt_tb_sql_c)
+            # Batch 4 migration: CREATE IF NOT EXISTS does not add columns
+            # to existing DBs; conf_pid (autoconf worker ownership) must be
+            # added idempotently via ALTER TABLE.
+            self.cur.execute("PRAGMA table_info(projects)")
+            cols = {r[1] for r in self.cur.fetchall()}
+            if 'conf_pid' not in cols:
+                self.cur.execute("ALTER TABLE projects ADD COLUMN conf_pid integer")
             self.conn.commit()
         except sqlite3.Error as e:
             print(f"创建数据库表失败: {str(e)}")
@@ -164,6 +172,21 @@ class SQLiteDB:
         self.cur.execute(claim_sql, (new_value, proid, *expected_values))
         self.conn.commit()
         return self.cur.rowcount == 1
+
+    def finalize_autoconf_sql(self, proid: str, value: str, pid: int) -> bool:
+        """Ownership-guarded autoconf finalization (mirrors run()'s guard).
+
+        Only the worker whose conf_pid matches may transition
+        'running' -> Y/err; a resurrected old worker cannot clobber a
+        newer attempt's state.
+        """
+        self.cur.execute(
+            "UPDATE projects SET autoconf = ? "
+            "WHERE proid = ? AND autoconf = 'running' AND conf_pid = ?",
+            (value, proid, pid))
+        changed = self.cur.rowcount == 1
+        self.conn.commit()
+        return changed
 
     def query_record(self, key: str, value: str) -> DataFrame:
         """Query project records matching the given key-value pair.

@@ -19,7 +19,7 @@ from pathlib import Path
 import importlib.resources
 import click
 
-from annoeva.db.update_db import cron, addproject, rerun, stat, dele, run, doctor
+from annoeva.db.update_db import cron, addproject, rerun, stat, dele, run, doctor, autoconf_worker
 from annoeva.config import (
     cronlist,
     personal_config,
@@ -208,6 +208,22 @@ def decosh_cli(worksh: str) -> None:
     scripts pass through untouched.
     """
     decorate_shell(worksh)
+
+
+@main.command(name="autoconf")
+@click.option('--projectid', '-p', required=True,
+              help="Project ID to configure")
+@click.option('--retry', is_flag=True,
+              help="Internal: this is a retry of an already-err autoconf (suppresses first-err notification)")
+@click.option('--force', is_flag=True,
+              help="Allow regenerating config while the analysis is running (dangerous)")
+def autoconf_cli(projectid: str, retry: bool, force: bool) -> None:
+    """Run a project's autoconf (worker entry, also usable manually).
+
+    Launched by the cron scan; duplicate execution is prevented by the
+    per-project autoconf lock and ownership-guarded state updates.
+    """
+    autoconf_worker(projectid, retry=retry, force=force)
 
 
 @main.command(name="doctor")

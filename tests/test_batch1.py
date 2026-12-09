@@ -212,10 +212,11 @@ def test_autoconf_timeout_kills_and_marks_err(monkeypatch, tmp_path):
                         lambda *a: calls.append(a) or True)
 
     db = DummyDB()
+    db.state["autoconf"] = "running"
     project = make_project(tmp_path)
-    project.autoconf = "N"
+    project.autoconf = "running"
     start = time.time()
-    project.autoconf_exe(db)
+    project.autoconf_run(db)
     assert time.time() - start < 15  # did not wait for sleep 30
 
     updates = dict((name, value) for _, name, value in db.updates)

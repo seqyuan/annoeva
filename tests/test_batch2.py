@@ -179,8 +179,10 @@ def test_autoconf_chain_quotes_spaced_paths(monkeypatch, tmp_path):
     monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
 
     project = make_project(spaced)
-    project.autoconf = "N"
-    project.autoconf_exe(DummyDB())
+    project.autoconf = "running"
+    db = DummyDB()
+    db.state["autoconf"] = "running"
+    project.autoconf_run(db)
 
     content = captured[0]
     assert shlex.quote(str(analysis)) in content
