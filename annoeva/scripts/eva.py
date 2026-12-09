@@ -25,7 +25,7 @@ from annoeva.config import (
     personal_config,
     add_config_autoconf
 )
-from annoeva._utils import get_annoeva_path
+from annoeva._utils import get_annoeva_path, decorate_shell
 
 # Suppress warnings
 warnings.filterwarnings("ignore")
@@ -187,6 +187,19 @@ def run_cli(projectid: str, worksh: str) -> None:
     the work.sh script.
     """
     run(projectid, worksh)
+
+
+@main.command(name="decosh")
+@click.argument('worksh', type=click.Path(exists=True, dir_okay=False, resolve_path=True))
+def decosh_cli(worksh: str) -> None:
+    """Decorate work.sh with the standard head/tail wrapper (idempotent).
+
+    Embedded at the end of autoconf.sh's command chain so that even a
+    manually executed autoconf.sh produces a fully wrapped work.sh
+    (timing header, success marker, sign write). Already decorated
+    scripts pass through untouched.
+    """
+    decorate_shell(worksh)
 
 
 @main.command(name="version")

@@ -62,15 +62,23 @@ def decorate_shell(shell: str, finish_string: str = "Live_long_and_prosper") -> 
         >>> decorate_shell("run_pipeline.sh", "Pipeline completed")
     """
     shell = str(shell)
-    
+
+    # Read existing script content first; idempotency guard: an already
+    # decorated script passes through untouched (no double wrapping, no
+    # artifact deletion). This also makes it safe to call decorate_shell
+    # as a self-heal step before every execution.
+    try:
+        with open(shell, encoding='utf-8', errors='replace') as f:
+            content = f.read().rstrip()
+    except OSError:
+        return
+    if finish_string in content:
+        return
+
     # Clean up any existing related files
     for file in glob.glob(shell + '.*'):
         os.remove(file)
-        
-    # Read existing script content
-    cmd = 'cat ' + shell
-    content = os.popen(cmd).read().rstrip()
-    
+
     # Write decorated shell script
     with open(shell, 'w') as f:
         f.write('#!/bin/bash\n')

@@ -68,6 +68,9 @@ annoeva rerun -p <project_id> [-a]
 
 两种 rerun 都会清理上一轮的 `work.sh.sign/.o/.e`，避免旧 sign 文件把失败的重跑误判为 done；运行中的项目会先验证进程身份再终止，防止误杀 pid 复用后的无关进程。
 
+### work.sh 包装与手动执行 autoconf.sh
+autoconf.sh 的命令链末尾内置了 `annoeva decosh <work.sh>`（幂等包装子命令），因此**即使手动执行 `sh autoconf.sh`，生成的 work.sh 也自带头尾包装**（计时头、成功标记、sign 写入）。旧版本生成的 autoconf.sh 没有此行，`annoeva run` 执行前的幂等自愈会补上包装，两道防线互为备份。也可单独手动调用：`annoeva decosh /path/to/Analysis/work.sh`。
+
 **运行逻辑详解：**
 1. **进程终止**：如果项目正在运行（pstat='run'），会调用 `kill_process_tree()` 终止整个进程树
 2. **状态重置**：

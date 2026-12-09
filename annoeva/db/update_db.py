@@ -11,7 +11,7 @@ from pandas import read_sql
 from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime
-from annoeva._utils import kill_worksh_tree
+from annoeva._utils import kill_worksh_tree, decorate_shell
 from annoeva.notify import notify_error
 #from annoeva._utils import format_cell
 import pandas as pd
@@ -240,6 +240,13 @@ def run(projectid: str, worksh: str) -> None:
     Raises:
         sqlite3.Error: If database operation fails
     """
+    # Self-heal: a manually executed autoconf.sh regenerates work.sh WITHOUT
+    # the head/tail wrapper (no sign write -> a successful run would be
+    # judged 'err'). decorate_shell is idempotent: already decorated
+    # scripts pass through untouched.
+    if os.path.isfile(worksh):
+        decorate_shell(worksh)
+
     # Execute the work script
     with open(f'{worksh}.o', "w") as stdo, open(f'{worksh}.e', "w") as stde:
         proc = subprocess.Popen(f'/bin/sh {worksh}', shell=True, stdout=stdo, stderr=stde)

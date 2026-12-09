@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -612,6 +613,150 @@ def test_run_does_not_clobber_new_run_owned_by_other_pid(monkeypatch, tmp_path):
         assert etime in (None, "")
     finally:
         db.close_db()
+
+
+def test_decosh_cli_is_idempotent(tmp_path):
+    from click.testing import CliRunner
+    from annoeva.scripts.eva import main
+
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("echo analysis ok\n", encoding="utf-8")
+    runner = CliRunner()
+    result = runner.invoke(main, ["decosh", str(worksh)])
+    assert result.exit_code == 0
+    once = worksh.read_text(encoding="utf-8")
+    assert "Live_long_and_prosper" in once and ".sign" in once
+    result2 = runner.invoke(main, ["decosh", str(worksh)])
+    assert result2.exit_code == 0
+    assert worksh.read_text(encoding="utf-8") == once
+
+
+def test_autoconf_sh_chain_contains_decosh(monkeypatch, tmp_path):
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+    captured = []
+
+    def fake_generate_shell(shell, content):
+        captured.append(content)
+        (analysis_dir / "autoconf.sh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+
+    monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: "/bin/true")
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
+
+    db = DummyDB()
+    project = make_project(tmp_path)
+    project.autoconf = "N"
+    project.autoconf_exe(db)
+
+    assert f"&& /usr/local/bin/annoeva decosh {analysis_dir}/work.sh" in captured[0]
+
+
+def test_manual_autoconf_sh_produces_decorated_worksh(monkeypatch, tmp_path):
+    """End-to-end: real generate_shell, a fake autoconf program that writes
+    a RAW work.sh, and a fake annoeva binary providing 'decosh'. run_num=1
+    disables the cron-side decorate, so only the decosh line in the chain
+    can wrap work.sh — proving a manual `sh autoconf.sh` suffices."""
+    import sys
+    import stat
+    import annoeva
+
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+    worksh = analysis_dir / "work.sh"
+
+    prog = tmp_path / "fake_autoconf.sh"
+    prog.write_text(f"#!/bin/sh\nprintf 'echo analysis ok\\n' > {worksh}\n", encoding="utf-8")
+
+    repo_root = Path(annoeva.__file__).resolve().parent.parent
+    fake_bin = tmp_path / "annoeva"
+    fake_bin.write_text(
+        "#!/bin/sh\n"
+        f'exec env PYTHONPATH="{repo_root}" "{sys.executable}" -c '
+        '"from annoeva._utils import decorate_shell; import sys; decorate_shell(sys.argv[2])" "$@"\n',
+        encoding="utf-8",
+    )
+    fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IEXEC)
+
+    monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: f"sh {prog}")
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: str(fake_bin))
+
+    db = DummyDB()
+    project = make_project(tmp_path)
+    project.autoconf = "N"
+    project.run_num = 1  # cron-side decorate disabled
+    project.autoconf_exe(db)
+
+    content = worksh.read_text(encoding="utf-8")
+    assert "Live_long_and_prosper" in content and f"{worksh}.sign" in content
+    assert (analysis_dir / "autoconf.sh.sign").exists()
+    updates = dict((name, value) for _, name, value in db.updates)
+    assert updates["autoconf"] == "Y"
+
+
+def test_decorate_shell_is_idempotent(tmp_path):
+    from annoeva._utils import decorate_shell
+
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("echo analysis ok\n", encoding="utf-8")
+    decorate_shell(str(worksh))
+    once = worksh.read_text(encoding="utf-8")
+    decorate_shell(str(worksh))
+    twice = worksh.read_text(encoding="utf-8")
+    assert once == twice
+    assert twice.count("==========start at") == 1
+
+
+def test_run_self_heals_undecorated_worksh(monkeypatch, tmp_path):
+    # Simulates: user manually ran autoconf.sh, regenerating a RAW work.sh
+    # (no wrapper, no sign write). run() must decorate before executing,
+    # so a successful analysis is judged 'done', not a false 'err'.
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("echo analysis ok\n", encoding="utf-8")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "run")
+    import os
+    db.update_tb_value_sql("P001", "pid", os.getpid())
+    db.close_db()
+
+    update_db.run("P001", str(worksh))
+
+    assert "Live_long_and_prosper" in worksh.read_text(encoding="utf-8")
+    assert (tmp_path / "work.sh.sign").exists()
+    db = SQLiteDB(dbpath=dbpath)
+    try:
+        db.cur.execute("SELECT pstat FROM projects WHERE proid = 'P001'")
+        assert db.cur.fetchone()[0] == "done"
+    finally:
+        db.close_db()
+
+
+def test_run_leaves_decorated_worksh_untouched(monkeypatch, tmp_path):
+    from annoeva._utils import decorate_shell
+
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("echo analysis ok\n", encoding="utf-8")
+    decorate_shell(str(worksh))
+    before = worksh.read_text(encoding="utf-8")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "run")
+    import os
+    db.update_tb_value_sql("P001", "pid", os.getpid())
+    db.close_db()
+
+    update_db.run("P001", str(worksh))
+
+    assert worksh.read_text(encoding="utf-8") == before
 
 
 def test_run_does_not_overwrite_state_when_not_running(monkeypatch, tmp_path):
