@@ -1,6 +1,10 @@
 from types import SimpleNamespace
 
+import pytest
+
 from annoeva.db.project import Project
+from annoeva.db.database import SQLiteDB
+from annoeva.db import update_db
 
 
 class DummyDB:
@@ -9,11 +13,22 @@ class DummyDB:
         self.conn = SimpleNamespace(commit=lambda: None)
         self.cur = SimpleNamespace(execute=lambda *args, **kwargs: None, fetchone=self.fetchone)
         self.current_pstat = "run"
+        self.state = {"pstat": "-", "autoconf": "N"}
+        self.claim_result = None  # None = simulate real atomic claim
 
     def update_tb_value_sql(self, proid, name, value):
         self.updates.append((proid, name, value))
+        self.state[name] = value
         if name == "pstat":
             self.current_pstat = value
+
+    def claim_tb_value_sql(self, proid, name, new_value, expected_values):
+        if self.claim_result is not None:
+            return self.claim_result
+        if self.state.get(name) not in expected_values:
+            return False
+        self.update_tb_value_sql(proid, name, new_value)
+        return True
 
     def fetchone(self):
         return (self.current_pstat,)
@@ -202,3 +217,129 @@ def test_check_work_stat_marks_done_when_sign_exists_after_pid_exits(monkeypatch
     updates = dict((name, value) for _, name, value in db.updates)
     assert updates["pstat"] == "done"
     assert updates["etime"]
+
+
+# ---------------------------------------------------------------------------
+# Race-condition regressions: manual `cron -m 1` vs crontab `cron -m 1`
+# ---------------------------------------------------------------------------
+
+
+def test_at_sh_v2_does_not_launch_when_claim_fails(monkeypatch, tmp_path):
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+    (analysis_dir / "work.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def fail_popen(*args, **kwargs):
+        raise AssertionError("work.sh must not be launched when the claim fails")
+
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.subprocess.Popen", fail_popen)
+
+    db = DummyDB()
+    db.claim_result = False  # another cron pass already claimed '-' -> 'run'
+    make_project(tmp_path).at_sh_v2(db)
+
+    assert db.updates == []
+
+
+def test_at_sh_v2_releases_claim_when_popen_fails(monkeypatch, tmp_path):
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+    (analysis_dir / "work.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def broken_popen(*args, **kwargs):
+        raise OSError("spawn failed")
+
+    monkeypatch.setattr("annoeva.db.project.get_annoeva_path", lambda: "/usr/local/bin/annoeva")
+    monkeypatch.setattr("annoeva.db.project.subprocess.Popen", broken_popen)
+
+    db = DummyDB()
+    with pytest.raises(OSError):
+        make_project(tmp_path).at_sh_v2(db)
+
+    updates = dict((name, value) for _, name, value in db.updates)
+    assert updates["pstat"] == "-"  # claim released for the next cron pass
+
+
+def test_autoconf_exe_skips_when_claim_fails(monkeypatch, tmp_path):
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+
+    def fail_generate_shell(*args, **kwargs):
+        raise AssertionError("autoconf.sh must not run when the claim fails")
+
+    monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: "/bin/true")
+    monkeypatch.setattr("annoeva.db.project.generate_shell", fail_generate_shell)
+
+    db = DummyDB()
+    db.claim_result = False
+    project = make_project(tmp_path)
+    project.autoconf = "N"
+    project.autoconf_exe(db)
+
+    assert db.updates == []
+
+
+def test_claim_tb_value_sql_is_atomic_on_real_sqlite(tmp_path):
+    db = SQLiteDB(dbpath=str(tmp_path / "projects.db"))
+    try:
+        db.crt_tb_sql()
+        db.insert_tb_sql("P001", "scrna", str(tmp_path))
+        assert db.claim_tb_value_sql("P001", "pstat", "run", ["-"]) is True
+        # Second concurrent worker must lose the claim.
+        assert db.claim_tb_value_sql("P001", "pstat", "run", ["-"]) is False
+        # 'err' autoconf stays retryable.
+        db.update_tb_value_sql("P001", "autoconf", "err")
+        assert db.claim_tb_value_sql("P001", "autoconf", "running", ["N", "err"]) is True
+        assert db.claim_tb_value_sql("P001", "autoconf", "running", ["N", "err"]) is False
+    finally:
+        db.close_db()
+
+
+def test_cron_lock_is_exclusive(tmp_path):
+    lockpath = str(tmp_path / "cron.lock")
+    with update_db.cron_lock(lockpath) as first:
+        assert first is True
+        with update_db.cron_lock(lockpath) as second:
+            assert second is False
+    # Released: a later invocation acquires it again.
+    with update_db.cron_lock(lockpath) as third:
+        assert third is True
+
+
+def test_cron_mode1_skips_when_lock_held(monkeypatch, tmp_path):
+    lockpath = str(tmp_path / "cron.lock")
+    monkeypatch.setattr(update_db, "LOCK_PATH", lockpath)
+
+    def fail_update():
+        raise AssertionError("update_projects_status must not run without the lock")
+
+    monkeypatch.setattr(update_db, "update_projects_status", fail_update)
+
+    with update_db.cron_lock(lockpath) as acquired:
+        assert acquired is True
+        update_db.cron(1)  # must skip silently, not raise, not sys.exit
+
+
+def test_run_does_not_overwrite_state_when_not_running(monkeypatch, tmp_path):
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "-")  # e.g. reset by a concurrent rerun
+    db.close_db()
+
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    update_db.run("P001", str(worksh))
+
+    db = SQLiteDB(dbpath=dbpath)
+    try:
+        db.cur.execute("SELECT pstat, etime FROM projects WHERE proid = 'P001'")
+        pstat, etime = db.cur.fetchone()
+        assert pstat == "-"  # final status must not clobber a non-'run' state
+        assert etime in (None, "")
+    finally:
+        db.close_db()

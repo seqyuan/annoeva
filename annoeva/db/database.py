@@ -111,6 +111,37 @@ class SQLiteDB:
         self.cur.execute(update_sql)
         self.conn.commit()
 
+    def claim_tb_value_sql(self, proid: str, name: str, new_value: str, expected_values) -> bool:
+        """Atomically transition a field from an expected value to a new value.
+
+        Uses a single conditional UPDATE so that concurrent workers cannot
+        both claim the same project: SQLite serializes writes, and only the
+        worker whose UPDATE actually changes a row (rowcount == 1) wins.
+
+        Args:
+            proid (str): Project ID to claim
+            name (str): Column name to transition
+            new_value (str): Value to set when the claim succeeds
+            expected_values (list): Current values that allow the claim
+
+        Returns:
+            bool: True if this caller won the claim, False otherwise
+
+        Raises:
+            ValueError: If name is not a valid column name
+        """
+        valid_columns = ['id', 'user', 'proid', 'ptype', 'workdir', 'dirstat',
+                        'info', 'data', 'autoconf', 'conf_stde', 'worksh',
+                        'pid', 'p_args', 'stime', 'etime', 'pstat', 'run_num']
+        if name not in valid_columns:
+            raise ValueError(f"Invalid column name: {name}")
+        expected_values = list(expected_values)
+        placeholders = ','.join('?' for _ in expected_values)
+        claim_sql = f"UPDATE projects SET {name} = ? WHERE proid = ? AND {name} IN ({placeholders})"
+        self.cur.execute(claim_sql, (new_value, proid, *expected_values))
+        self.conn.commit()
+        return self.cur.rowcount == 1
+
     def query_record(self, key: str, value: str) -> DataFrame:
         """Query project records matching the given key-value pair.
         

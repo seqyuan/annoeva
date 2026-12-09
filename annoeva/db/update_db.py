@@ -1,6 +1,8 @@
 import os
 import sys
 import sqlite3
+import fcntl
+from contextlib import contextmanager
 from pathlib import Path
 from time import sleep
 from typing import Optional
@@ -14,12 +16,45 @@ from annoeva._utils import kill_process_tree
 import pandas as pd
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
+LOCK_PATH = str(Path.home() / '.annoeva' / 'cron.lock')  # cron 互斥锁路径
+
+
+@contextmanager
+def cron_lock(lockpath: Optional[str] = None):
+    """Non-blocking exclusive file lock serializing cron -m 1 invocations.
+
+    Prevents a manual `annoeva cron -m 1` from racing with the crontab
+    invocation (or two overlapping crontab ticks). The lock is released
+    automatically by the OS if the holder process dies.
+
+    Yields:
+        bool: True if the lock was acquired, False if another cron holds it.
+    """
+    lockpath = lockpath or LOCK_PATH
+    os.makedirs(os.path.dirname(lockpath), exist_ok=True)
+    lockfile = open(lockpath, 'w')
+    acquired = False
+    try:
+        try:
+            fcntl.flock(lockfile.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
+        except OSError:
+            acquired = False
+        yield acquired
+    finally:
+        if acquired:
+            fcntl.flock(lockfile.fileno(), fcntl.LOCK_UN)
+        lockfile.close()
+
 
 def update_projects_status() -> None:
     """Update the status of all running or pending projects.
     
     This function checks and updates the directory status, info file status,
     data status, auto-configuration status, and work status for each project.
+
+    Must be called while holding cron_lock(): the stale-claim reset below
+    relies on no other cron pass running concurrently.
     
     Raises:
         sqlite3.Error: If database operation fails
@@ -27,6 +62,10 @@ def update_projects_status() -> None:
     tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
+        # We hold the exclusive cron lock, so any 'running' autoconf claim
+        # is a leftover from a crashed run; reset it to allow retry.
+        tbj.cur.execute("UPDATE projects SET autoconf = 'N' WHERE autoconf = 'running'")
+        tbj.conn.commit()
         query = '''
             SELECT * FROM projects 
             WHERE pstat IN ('run', '-')
@@ -63,11 +102,15 @@ def cron(mode: int) -> None:
         ValueError: If invalid mode is provided
     """
     if mode == 1:
-        try:
-            update_projects_status()
-        except Exception as e:
-            print(f"Failed to update project status: {e}")
-            sys.exit(1)
+        with cron_lock() as acquired:
+            if not acquired:
+                print("Another annoeva cron -m 1 is already running; skipping this invocation.")
+                return
+            try:
+                update_projects_status()
+            except Exception as e:
+                print(f"Failed to update project status: {e}")
+                sys.exit(1)
     elif mode == 2:
         # TODO: Implement cleanup of old projects
         pass
@@ -183,31 +226,18 @@ def run(projectid: str, worksh: str) -> None:
     
     tbj = SQLiteDB(dbpath=DB_PATH)
     try:
-        tbj.update_tb_value_sql(projectid, 'pstat', pstat)
-        tbj.update_tb_value_sql(projectid, 'etime', now)
-    except:
+        # Only finalize if the project is still marked 'run': a concurrent
+        # rerun/delete may have changed the state while work.sh executed.
+        tbj.cur.execute(
+            "UPDATE projects SET pstat = ?, etime = ? WHERE proid = ? AND pstat = 'run'",
+            (pstat, now, projectid),
+        )
+        tbj.conn.commit()
+    except sqlite3.Error:
         print(f"Failed to update project {projectid} status")
         raise
-    
-    """
-    query = '''
-        SELECT * FROM projects 
-        WHERE proid = ?
-    '''
-    project = read_sql(query, con=tbj.conn, params=(projectid,))
-    if project.shape[0] == 0:
-        print(f"Project {projectid} not found")
-        return
-    else:
-        project = Project.from_series(project.iloc[0])
-        if project.pstat == 'run':
-            tbj.update_tb_value_sql(projectid, 'pstat', pstat)
-            tbj.update_tb_value_sql(projectid, 'etime', now)
-        else:
-            pass
-    """
-    tbj.conn.commit()
-    tbj.close_db()
+    finally:
+        tbj.close_db()
     
     
 def stat(projectid: Optional[str], all: bool) -> None:

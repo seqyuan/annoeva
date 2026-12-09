@@ -138,6 +138,12 @@ class Project:
         if self.autoconf == 'Y':
             return
         if self.info == "Y" and self.data == 'Y':
+            # Atomic claim: only one concurrent cron pass may execute
+            # autoconf.sh for this project. 'err' stays retryable; a stale
+            # 'running' claim from a crashed run is reset at scan start
+            # (see update_projects_status, protected by the cron file lock).
+            if not sqldb.claim_tb_value_sql(self.proid, 'autoconf', 'running', ['N', 'err']):
+                return
             aufoconf_programe = get_config_autoconf(self.ptype)
             if aufoconf_programe is None:
                 self.autoconf = 'err'
@@ -244,11 +250,23 @@ class Project:
         if self.pstat != '-':
             return
 
-        os.chdir(f'{self.workdir}/{analysis_dir}')
+        # Atomic claim '-' -> 'run' BEFORE launching: if a manual cron and
+        # the crontab cron both read pstat='-', only one conditional UPDATE
+        # can win, so work.sh is never started twice.
+        if not sqldb.claim_tb_value_sql(self.proid, 'pstat', 'run', ['-']):
+            return
+
         program = get_annoeva_path()
         worksh = f'{self.workdir}/{analysis_dir}/work.sh'
         command = [program, 'run', '-p', self.proid, '-w', worksh]
-        proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            os.chdir(f'{self.workdir}/{analysis_dir}')
+            proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            # Release the claim so the next cron pass can retry.
+            sqldb.update_tb_value_sql(self.proid, 'pstat', '-')
+            sqldb.conn.commit()
+            raise
         self.pid = proc.pid
         self.p_args = ' '.join(command)
         self.worksh = worksh
@@ -259,7 +277,6 @@ class Project:
         sqldb.update_tb_value_sql(self.proid, 'p_args', self.p_args)
         sqldb.update_tb_value_sql(self.proid, 'worksh', self.worksh)
         sqldb.update_tb_value_sql(self.proid, 'stime', self.stime)
-        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
         sqldb.conn.commit()
 
     def _get_current_pstat(self, sqldb: SQLiteDB) -> str:
