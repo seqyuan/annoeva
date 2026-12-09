@@ -13,6 +13,7 @@ Features:
 - Project statistics and reporting
 """
 
+import sys
 import warnings
 from typing import Optional
 from pathlib import Path
@@ -193,8 +194,13 @@ def run_cli(projectid: str, worksh: str, force: bool) -> None:
     This command will run the project's analysis pipeline by executing
     the work.sh script. Refuses to run while the project lock is held
     unless --force is given.
+
+    Exit codes: 0 = done (or lock held, nothing executed); 1 = err.
+    External schedulers can rely on `annoeva run ... && next-step`.
     """
-    run(projectid, worksh, force=force)
+    verdict = run(projectid, worksh, force=force)
+    if verdict == 'err':
+        sys.exit(1)
 
 
 @main.command(name="decosh")

@@ -454,34 +454,42 @@ def autoconf_worker(projectid: str, retry: bool = False, force: bool = False) ->
             tbj.close_db()
 
 
-def run(projectid: str, worksh: str, force: bool = False) -> None:
+def run(projectid: str, worksh: str, force: bool = False) -> Optional[str]:
     """Execute a project's work script under a per-project exclusive lock.
 
     B9: a non-blocking flock on ANNOEVA_HOME/locks/<proid>.lock (LOCAL
     disk — never the NFS workdir) prevents manual-vs-cron and
     manual-vs-manual double execution, which would also truncate the
     running task's .o/.e logs. --force skips the lock (documented risk).
+
+    Returns the verdict ('done'/'err') so the CLI can exit non-zero on
+    failure; None means the lock was held and nothing was executed (a
+    benign no-op, kept at exit 0 for backward compatibility).
     """
     if force:
-        _execute_run(projectid, worksh)
-        return
+        return _execute_run(projectid, worksh)
     safe = re.sub(r'[^\w.-]', '_', str(projectid))  # N2: no path traversal
     lockpath = os.path.join(LOCKS_DIR, f'{safe}.lock')
     with cron_lock(lockpath) as acquired:
         if not acquired:
             print(f"项目 {projectid} 正在执行（见 annoeva stat -p {projectid}）；"
                   f"如确需强制执行请加 --force（将截断在跑任务的 .o/.e 日志）")
-            return
-        _execute_run(projectid, worksh)
+            return None
+        return _execute_run(projectid, worksh)
 
 
-def _execute_run(projectid: str, worksh: str) -> None:
+def _execute_run(projectid: str, worksh: str) -> str:
     """Execute a project's work script and update its status.
     
     Args:
         projectid (str): Unique project identifier
         worksh (str): Path to the work.sh script
-        
+
+    Returns:
+        str: The verdict — 'done' or 'err' (same value written to the DB
+        when this wrapper owns the run). The CLI maps 'err' to exit 1 so
+        external schedulers no longer misread failures as success.
+
     Raises:
         sqlite3.Error: If database operation fails
     """
@@ -550,8 +558,9 @@ def _execute_run(projectid: str, worksh: str) -> None:
         raise
     finally:
         tbj.close_db()
-    
-    
+    return pstat
+
+
 def doctor() -> None:
     """Check the DB for suspicious workdir entries (B1 legacy data).
 
