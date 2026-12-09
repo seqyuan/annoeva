@@ -350,9 +350,11 @@ def rerun(projectid: str, all: bool) -> None:
             # D6: the hook's real contract is (proid, workdir) — pid is a
             # HINT. Call it unconditionally: after a node reboot there is
             # no local process, but SGE jobs may still be burning hours
-            # (the exact B8 orphan scenario). 0 means 'no local process'.
+            # (the exact B8 orphan scenario).
             verified = resolve_worksh_pid(project.pid, worksh)
-            # E2: '' not 0 — `kill 0` would signal annoeva's own group
+            # E2: 'no local process' is the EMPTY STRING, never 0 —
+            # `kill 0` signals the caller's whole process group, so a hook
+            # writing `kill -TERM $3` would kill annoeva itself.
             run_kill_hook(project.ptype, project.proid, project.workdir,
                           verified if verified else '')
             result = kill_worksh_tree(project.pid, worksh)
