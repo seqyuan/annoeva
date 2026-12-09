@@ -68,6 +68,31 @@ def _build_payload(url: str, text: str) -> dict:
     return {"text": text}
 
 
+def notify_text(text: str) -> bool:
+    """Push a free-form message if a webhook URL is configured.
+
+    Returns True on successful send; False on skip/misconfig/failure.
+    Never raises: a broken webhook must never break the cron scan.
+    """
+    try:
+        url = get_webhook_url()
+        if not url:
+            return False
+        payload = _build_payload(url, text)
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode('utf-8'),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
+        with urllib.request.urlopen(req, timeout=WEBHOOK_TIMEOUT_SECONDS):
+            pass
+        return True
+    except Exception as e:
+        print(f"webhook 通知发送失败（已忽略）: {e}")
+        return False
+
+
 def notify_error(proid: str, ptype: str, workdir: str, stage: str,
                  log_path: str) -> bool:
     """Push an error notification if a webhook URL is configured.
@@ -83,30 +108,13 @@ def notify_error(proid: str, ptype: str, workdir: str, stage: str,
         bool: True if a notification was sent successfully, False otherwise
         (skipped, misconfigured, or send failure — never raises).
     """
-    try:
-        url = get_webhook_url()
-        if not url:
-            return False
-        text = (
-            f"[annoeva 报错] host: {socket.gethostname()}\n"
-            f"项目: {proid} ({ptype})\n"
-            f"阶段: {stage}\n"
-            f"目录: {workdir}\n"
-            f"日志: {log_path}\n"
-            f"--- stderr 末尾 ---\n"
-            f"{_read_log_tail(log_path)}"
-        )
-        payload = _build_payload(url, text)
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode('utf-8'),
-            headers={'Content-Type': 'application/json'},
-            method='POST',
-        )
-        with urllib.request.urlopen(req, timeout=WEBHOOK_TIMEOUT_SECONDS):
-            pass
-        return True
-    except Exception as e:
-        # A broken webhook must never break the cron scan.
-        print(f"webhook 通知发送失败（已忽略）: {e}")
-        return False
+    text = (
+        f"[annoeva 报错] host: {socket.gethostname()}\n"
+        f"项目: {proid} ({ptype})\n"
+        f"阶段: {stage}\n"
+        f"目录: {workdir}\n"
+        f"日志: {log_path}\n"
+        f"--- stderr 末尾 ---\n"
+        f"{_read_log_tail(log_path)}"
+    )
+    return notify_text(text)

@@ -36,6 +36,9 @@ class SQLiteDB:
         )
         self.conn.execute('PRAGMA journal_mode=WAL')  # 启用写入日志模式
         self.cur = self.conn.cursor()
+        # B13: idempotent table creation on every connect, so a fresh
+        # install works without running `annoeva conf` first.
+        self.crt_tb_sql()
 
     def crt_tb_sql(self) -> None:  # 确保该方法可被外部调用
         """Create the projects table in the database if it doesn't exist.
@@ -94,10 +97,27 @@ class SQLiteDB:
         Args:
             proid (str): Project ID
             ptype (str): Project type
-            workdir (str): Working directory path
+            workdir (str): Working directory path (normalized to absolute)
+
+        Raises:
+            ValueError: If workdir does not exist or is already monitored
+            sqlite3.IntegrityError: If proid is missing or duplicated
         """
         import getpass
         username = getpass.getuser()
+
+        # B1: single-point normalization — the only INSERT entry, so dirty
+        # paths cannot enter the DB even bypassing the CLI.
+        workdir = os.path.abspath(os.path.expanduser(workdir))
+        if not os.path.isdir(workdir):
+            raise ValueError(f"目录不存在: {workdir}")
+        # B1/N3: reject duplicate workdir (realpath catches symlink aliases);
+        # two proids on one Analysis dir would race on the same pipeline.
+        target_real = os.path.realpath(workdir)
+        self.cur.execute("SELECT proid, workdir FROM projects")
+        for other_proid, other_workdir in self.cur.fetchall():
+            if other_workdir and os.path.realpath(other_workdir) == target_real:
+                raise ValueError(f"该目录已由项目 {other_proid} 监控: {workdir}")
 
         insert_sql = "insert into projects (user, proid, ptype, workdir, dirstat, info, data, autoconf, pstat, run_num) values (?,?,?,?,?,?,?,?,?,?)"
         self.cur.execute(insert_sql, (username, proid, ptype, workdir, 'N', 'N', 'N', 'N', '-', 0))

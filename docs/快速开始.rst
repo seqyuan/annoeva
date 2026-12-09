@@ -17,21 +17,23 @@
 
 .. code-block:: bash
 
-   mkdir -p project/{Analysis,Info,Filter}
+   mkdir -p project/{Analysis,info,Filter}   # 注意 info 小写，Linux 区分大小写
 
 2. 添加项目信息：
 
 .. code-block:: bash
 
-   annoeva addproject -p project001 -t rnaseq -d project
+   annoeva addproject -p project001 -t rnaseq -d "$(pwd)/project"   # 建议使用绝对路径
 
 3. 准备数据：
-   - 将info.xlsx放入Info目录
+   - 将info.xlsx放入info目录
    - 将分析数据放入Filter目录
    - 创建GO.sign文件
 
-4. 启动分析流程：
+4. 等待自动分析：
+
+annoeva 没有 start 命令。cron 每 18 分钟扫描一次，检测到 info/info.xlsx 与 Filter/GO.sign 齐备后自动配置并启动分析；也可手动触发一次扫描：
 
 .. code-block:: bash
 
-   annoeva start -p project001
+   annoeva cron -m 1

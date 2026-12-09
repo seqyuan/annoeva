@@ -19,7 +19,7 @@ from pathlib import Path
 import importlib.resources
 import click
 
-from annoeva.db.update_db import cron, addproject, rerun, stat, dele, run
+from annoeva.db.update_db import cron, addproject, rerun, stat, dele, run, doctor
 from annoeva.config import (
     cronlist,
     personal_config,
@@ -200,6 +200,15 @@ def decosh_cli(worksh: str) -> None:
     scripts pass through untouched.
     """
     decorate_shell(worksh)
+
+
+@main.command(name="doctor")
+def doctor_cli() -> None:
+    """Check for suspicious workdir entries (relative paths, missing dirs).
+
+    Lists candidates with suggestions; never migrates automatically.
+    """
+    doctor()
 
 
 @main.command(name="version")

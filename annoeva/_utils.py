@@ -187,6 +187,59 @@ def get_annoeva_path() -> str:
     except Exception:
         return "路径未找到"
 
+def cmdline_matches_worksh(cmdline, worksh: str, proc=None) -> bool:
+    """Identity check: does this cmdline belong to a process running worksh?
+
+    Three-level match (B6, replaces the dangerous substring check that
+    matched `tail -f work.sh.e` / `vim work.sh` and could kill innocent
+    processes):
+      L1: exact argv token equality (zero syscalls)
+      L2: basename prefilter to keep L3 cheap on full process scans
+      L3: realpath normalization; relative args resolved against the
+          process cwd (symlinks / `cd Analysis && sh work.sh` invocations).
+          Any cwd/realpath failure is conservatively False.
+
+    Known edge (N4): `--worksh=/path/work.sh` equals-form tokens pass L2
+    but fail L3; the wrapper always uses the space form.
+
+    Args:
+        cmdline: argv list of the process
+        worksh: work.sh path recorded for the project
+        proc: optional psutil.Process for cwd resolution in L3
+    """
+    if not worksh or not cmdline:
+        return False
+    worksh_abs = os.path.abspath(worksh)
+    # L1: exact token equality
+    for arg in cmdline:
+        if arg == worksh or arg == worksh_abs:
+            return True
+    # L2 + L3
+    base = os.path.basename(worksh_abs)
+    target_real = os.path.realpath(worksh_abs)
+    cwd = None
+    for arg in cmdline:
+        if not arg or os.path.basename(arg) != base:
+            continue
+        path = arg
+        if not os.path.isabs(arg):
+            if proc is None:
+                continue
+            if cwd is None:
+                try:
+                    cwd = proc.cwd()
+                except (psutil.AccessDenied, psutil.NoSuchProcess,
+                        psutil.ZombieProcess, OSError):
+                    return False
+            path = os.path.join(cwd, arg)
+        try:
+            if os.path.realpath(path) == target_real:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
     """Kill a project's process tree only after verifying its identity.
 
@@ -205,10 +258,6 @@ def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
     if not worksh:
         print("worksh 路径为空，无法验证进程身份，拒绝 kill")
         return False
-    worksh_abs = os.path.abspath(worksh)
-
-    def _matches_cmd(cmd: str) -> bool:
-        return worksh in cmd or worksh_abs in cmd
 
     target = None
     try:
@@ -218,7 +267,7 @@ def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
     if pid:
         try:
             proc = psutil.Process(pid)
-            if _matches_cmd(' '.join(proc.cmdline())):
+            if cmdline_matches_worksh(proc.cmdline(), worksh, proc):
                 target = pid
             else:
                 print(f"pid {pid} 已被其他进程复用，跳过直接 kill")
@@ -233,10 +282,10 @@ def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
     if target is None:
         for proc in psutil.process_iter(['pid', 'cmdline']):
             try:
-                cmd = ' '.join(proc.info.get('cmdline') or [])
+                cmdline = proc.info.get('cmdline') or []
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-            if _matches_cmd(cmd):
+            if cmdline_matches_worksh(cmdline, worksh, proc):
                 target = proc.info['pid']
                 break
 

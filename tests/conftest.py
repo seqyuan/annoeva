@@ -9,3 +9,18 @@ def _disable_webhook(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "annoeva.notify.CONF_PATH", str(tmp_path / "absent_annoeva.yaml")
     )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_side_paths(monkeypatch, tmp_path):
+    """Keep heartbeat/alert files and the autoconf timeout config out of
+    the real ~/.annoeva during tests."""
+    monkeypatch.setattr(
+        "annoeva.db.update_db.HEARTBEAT_PATH", str(tmp_path / "last_scan.json")
+    )
+    monkeypatch.setattr(
+        "annoeva.db.update_db.ALERT_STATE_PATH", str(tmp_path / "last_alert.json")
+    )
+    monkeypatch.setattr(
+        "annoeva.db.project.get_autoconf_timeout", lambda default=600: default
+    )

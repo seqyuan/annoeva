@@ -1,5 +1,7 @@
 import os
 import sys
+import json
+import time
 import sqlite3
 import fcntl
 from contextlib import contextmanager
@@ -12,12 +14,60 @@ from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime
 from annoeva._utils import kill_worksh_tree, decorate_shell
-from annoeva.notify import notify_error
+from annoeva.notify import notify_error, notify_text
 #from annoeva._utils import format_cell
 import pandas as pd
 
 DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
 LOCK_PATH = str(Path.home() / '.annoeva' / 'cron.lock')  # cron 互斥锁路径
+HEARTBEAT_PATH = str(Path.home() / '.annoeva' / 'last_scan.json')  # B3 扫描心跳
+ALERT_STATE_PATH = str(Path.home() / '.annoeva' / 'last_alert.json')  # 停摆告警去重
+STALL_THRESHOLD_SECONDS = 900  # 心跳年龄超过此值判疑似停摆
+ALERT_DEDUP_SECONDS = 3600  # 停摆告警 1 小时内不重发
+
+
+def _write_heartbeat(proid: str, phase: str) -> None:
+    """Record scan progress at each phase START (N1: a stall leaves the
+    heartbeat pointing at the exact project/phase where it is stuck)."""
+    try:
+        os.makedirs(os.path.dirname(HEARTBEAT_PATH), exist_ok=True)
+        with open(HEARTBEAT_PATH, 'w') as f:
+            json.dump({'ts': time.time(), 'proid': proid, 'phase': phase}, f)
+    except OSError:
+        pass
+
+
+def _maybe_alert_stall() -> None:
+    """Called when the cron lock is held by someone else: if the heartbeat
+    is stale beyond the threshold, the holder is likely hung (B3, e.g. an
+    uninterruptible NFS syscall that no timeout can rescue). Alert once
+    per ALERT_DEDUP_SECONDS — never spam."""
+    try:
+        with open(HEARTBEAT_PATH) as f:
+            hb = json.load(f)
+        age = time.time() - float(hb.get('ts', 0))
+        if age <= STALL_THRESHOLD_SECONDS:
+            return
+        last_alert = 0.0
+        try:
+            with open(ALERT_STATE_PATH) as f:
+                last_alert = float(json.load(f).get('ts', 0))
+        except (OSError, ValueError):
+            pass
+        if time.time() - last_alert < ALERT_DEDUP_SECONDS:
+            return
+        import socket
+        sent = notify_text(
+            f"[annoeva 停摆告警] host: {socket.gethostname()}\n"
+            f"扫描心跳已 {int(age // 60)} 分钟未更新，疑似 cron 扫描挂死\n"
+            f"最后停在: 项目 {hb.get('proid')} / 阶段 {hb.get('phase')}\n"
+            f"请检查该项目的 autoconf/存储挂载，必要时终止持锁的 cron 进程"
+        )
+        if sent:
+            with open(ALERT_STATE_PATH, 'w') as f:
+                json.dump({'ts': time.time()}, f)
+    except (OSError, ValueError):
+        pass
 
 
 @contextmanager
@@ -76,12 +126,18 @@ def update_projects_status() -> None:
         for i, row in projects.iterrows():
             try:
                 pro = Project.from_series(row)
-                pro.check_dirstat(tbj)
-                pro.check_info(tbj)
-                pro.check_data(tbj)
-                pro.autoconf_exe(tbj)
-                pro.at_sh_v2(tbj)
-                pro.check_work_stat(tbj)
+                # B3/N1: heartbeat at each phase start — a hang leaves the
+                # file pointing at the exact crime scene.
+                for phase, step in (
+                    ('dirstat', pro.check_dirstat),
+                    ('info', pro.check_info),
+                    ('data', pro.check_data),
+                    ('autoconf', pro.autoconf_exe),
+                    ('launch', pro.at_sh_v2),
+                    ('stat', pro.check_work_stat),
+                ):
+                    _write_heartbeat(row['proid'], phase)
+                    step(tbj)
             except Exception as e:
                 print(f"Error processing project {row['proid']}: {str(e)}")
                 continue
@@ -106,6 +162,7 @@ def cron(mode: int) -> None:
         with cron_lock() as acquired:
             if not acquired:
                 print("Another annoeva cron -m 1 is already running; skipping this invocation.")
+                _maybe_alert_stall()
                 return
             try:
                 update_projects_status()
@@ -133,6 +190,9 @@ def addproject(projectid: str, pipetype: str, workdir: str) -> None:
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         tbj.insert_tb_sql(projectid, pipetype, workdir)
+    except ValueError as e:
+        print(f"无法添加项目: {e}")
+        return
     except sqlite3.Error as e:
         print(f"Failed to add project: {e}")
         raise
@@ -296,6 +356,36 @@ def run(projectid: str, worksh: str) -> None:
         tbj.close_db()
     
     
+def doctor() -> None:
+    """Check the DB for suspicious workdir entries (B1 legacy data).
+
+    Lists relative workdirs (with a suggested abspath based on the CURRENT
+    directory — the original cwd at insert time is lost, so no automatic
+    migration) and missing directories. Human confirms before fixing.
+    """
+    tbj = None
+    try:
+        tbj = SQLiteDB(dbpath=DB_PATH)
+        df = read_sql("SELECT proid, workdir FROM projects", con=tbj.conn)
+        issues = 0
+        for _, row in df.iterrows():
+            wd = row['workdir'] or ''
+            if not os.path.isabs(wd):
+                print(f"[相对路径] {row['proid']}: {wd} → 建议 {os.path.abspath(wd)}"
+                      f"（基于当前目录，请人工确认入库时的基准目录）")
+                issues += 1
+            elif not os.path.isdir(wd):
+                print(f"[目录不存在] {row['proid']}: {wd}")
+                issues += 1
+        if issues == 0:
+            print("doctor: 未发现可疑 workdir")
+        else:
+            print(f"doctor: 共 {issues} 条可疑记录；不自动迁移，请人工确认后修正")
+    finally:
+        if tbj:
+            tbj.close_db()
+
+
 def stat(projectid: Optional[str], all: bool) -> None:
     """Display project status information.
     

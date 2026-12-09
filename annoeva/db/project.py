@@ -6,15 +6,16 @@ import subprocess
 import datetime
 import time
 import psutil
-from annoeva._utils import generate_shell, decorate_shell
+from annoeva._utils import generate_shell, decorate_shell, kill_process_tree, cmdline_matches_worksh
 from .database import SQLiteDB
-from annoeva.config.conf import get_config_autoconf
+from annoeva.config.conf import get_config_autoconf, get_autoconf_timeout
 from annoeva._utils import get_annoeva_path
 from annoeva.notify import notify_error
 
 
 WORK_STAT_FINALIZE_GRACE_SECONDS = 5
 AUTOCONF_LOG_HISTORY = 10  # 每类日志（.o/.e）保留的历史轮转份数
+AUTOCONF_TIMEOUT_SECONDS = 600  # B3: autoconf 正常耗时数倍；可配置 autoconf_timeout_seconds
 
 
 @dataclass 
@@ -91,10 +92,17 @@ class Project:
         """
         if self.dirstat == 'Y':
             return
-        if os.path.isdir(f'{self.workdir}/info') and os.path.isdir(f'{self.workdir}/Filter') and os.path.isdir(f'{self.workdir}/Analysis'):
+        required = ('info', 'Filter', 'Analysis')
+        missing = [d for d in required if not os.path.isdir(f'{self.workdir}/{d}')]
+        if not missing:
             self.dirstat = 'Y'
             sqldb.update_tb_value_sql(self.proid, 'dirstat', 'Y')
             sqldb.conn.commit()
+        else:
+            # B14: make 'stuck at -' diagnosable (note: Linux is
+            # case-sensitive, the directory must be lowercase 'info').
+            print(f"{self.proid} dirstat=N, 缺少子目录: "
+                  + ', '.join(f'{self.workdir}/{d}' for d in missing))
 
     def check_info(self, sqldb: SQLiteDB, infofile: str = 'info/info.xlsx') -> None:
         """Check and update info file status.
@@ -191,9 +199,21 @@ class Project:
         else:
             return
 
+        timeout_seconds = get_autoconf_timeout(AUTOCONF_TIMEOUT_SECONDS)
+        timed_out = False
         with open(conf_stdout, "w") as stdo, open(conf_stderr, "w") as stde:
             tss = subprocess.Popen(f"sh {shell}", shell=True, stdout=stdo, stderr=stde)
-            tss.communicate()
+            try:
+                tss.communicate(timeout=timeout_seconds)
+            except subprocess.TimeoutExpired:
+                # B3: a hung autoconf must not block the cron scan (and
+                # the cron lock) forever. Kill the tree, reap the parent
+                # (no zombie), then fall through to the 'err' verdict.
+                kill_process_tree(tss.pid)
+                tss.communicate()
+                stde.write(f"\nautoconf timeout after {timeout_seconds}s; process tree killed\n")
+                stde.flush()
+                timed_out = True
 
         # Success is determined by the sign file written by generate_shell's
         # && chain (same convention as work.sh), NOT by parsing stderr:
@@ -201,7 +221,7 @@ class Project:
         # penultimate-line check and flip a successful run to 'err'.
         # generate_shell removes stale autoconf.sh.* (incl. .sign) before
         # each attempt, so a present sign always belongs to this attempt.
-        if os.path.isfile(f'{shell}.sign'):
+        if not timed_out and os.path.isfile(f'{shell}.sign'):
             if self.run_num == 0:
                 worksh = f'{self.workdir}/{analysis_dir}/work.sh'
                 decorate_shell(worksh)
@@ -241,45 +261,6 @@ class Project:
                 except OSError:
                     pass
 
-    def at_sh(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
-        """Execute the work shell script for the project.
-        
-        Args:
-            sqldb (SQLiteDB): Database connection object
-            analysis_dir (str, optional): Analysis directory name. Defaults to 'Analysis'.
-        """
-   
-        if self.autoconf != 'Y':
-            return
-            
-        if self.pstat != '-':
-            return
-
-        shell = f'{self.workdir}/{analysis_dir}/work.sh'
-        if os.path.isfile(shell):
-            work_stdout = f'{shell}.o'
-            work_stderr = f'{shell}.e'
-            stdo = open(work_stdout, "w")
-            stde = open(work_stderr, "w")
-
-            os.chdir(f'{self.workdir}/{analysis_dir}')
-            qsub_proc = subprocess.Popen(f'/bin/sh {shell}', shell=True, stdout=stdo, stderr=stde)
-            self.pid = qsub_proc.pid
-            self.p_args = qsub_proc.args
-            self.stime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            self.pstat = 'run'
-        else:  
-            self.pstat = 'err'
-            with open(f'{shell}.e', "w") as f:
-                f.write('work.sh not found!') 
-        
-        # 确保存储为整数
-        sqldb.update_tb_value_sql(self.proid, 'pid', int(self.pid))
-        sqldb.update_tb_value_sql(self.proid, 'p_args', self.p_args)
-        sqldb.update_tb_value_sql(self.proid, 'stime', self.stime)
-        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
-        sqldb.conn.commit()
-
     def at_sh_v2(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
         """Execute the work shell script for the project.
         
@@ -304,8 +285,10 @@ class Project:
         worksh = f'{self.workdir}/{analysis_dir}/work.sh'
         command = [program, 'run', '-p', self.proid, '-w', worksh]
         try:
-            os.chdir(f'{self.workdir}/{analysis_dir}')
-            proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # B1: cwd= instead of os.chdir — no process-wide side effect
+            # on the serial cron scan loop.
+            proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    cwd=f'{self.workdir}/{analysis_dir}')
         except Exception:
             # Release the claim so the next cron pass can retry.
             sqldb.update_tb_value_sql(self.proid, 'pstat', '-')
@@ -339,20 +322,18 @@ class Project:
         except psutil.NoSuchProcess:
             return False
         except psutil.AccessDenied:
-            return psutil.pid_exists(pid)
-
-        cmd = ' '.join(cmdline)
-        return worksh in cmd or os.path.abspath(worksh) in cmd
+            # B6: conservative False; the old `return pid_exists(pid)`
+            # was an identity-check backdoor on pid reuse.
+            return False
+        return cmdline_matches_worksh(cmdline, worksh, proc)
 
     def _find_running_worksh_pid(self, worksh: str) -> int:
-        worksh_abs = os.path.abspath(worksh)
         for proc in psutil.process_iter(['pid', 'cmdline']):
             try:
                 cmdline = proc.info.get('cmdline') or []
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-            cmd = ' '.join(cmdline)
-            if worksh in cmd or worksh_abs in cmd:
+            if cmdline_matches_worksh(cmdline, worksh, proc):
                 return proc.info['pid']
         return 0
 

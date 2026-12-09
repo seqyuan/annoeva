@@ -86,6 +86,23 @@ class cronlist(object):
             pipe.flush()
             pipe.close()
 
+def get_autoconf_timeout(default: int = 600) -> int:
+    """Read autoconf_timeout_seconds from user config; fallback to default.
+
+    Never raises: a malformed config falls back to the module default.
+    """
+    try:
+        user_config = os.path.expanduser(f'{DB_DIR}/annoeva.yaml')
+        if os.path.isfile(user_config):
+            conf = _get_yaml_data(user_config) or {}
+            val = conf.get('autoconf_timeout_seconds')
+            if isinstance(val, (int, float)) and val > 0:
+                return int(val)
+    except Exception:
+        pass
+    return default
+
+
 def get_config_autoconf(ptype: str = 'scrna') -> Path:
     """Get autoconfiguration path for specified product type.
     
