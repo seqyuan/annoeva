@@ -31,7 +31,7 @@ from annoeva._utils import get_annoeva_cron_cmd, decorate_shell
 # Suppress warnings
 warnings.filterwarnings("ignore")
 
-from annoeva.paths import DB_DIR  # B17: single source of truth
+from annoeva.paths import DB_DIR, CONF_PATH  # B17: single source of truth
 
 def get_version():
     """Get package version dynamically."""
@@ -164,8 +164,12 @@ def pautoconf_cli(autoconf_path: str, pipetype: str) -> None:
 def conf_cli() -> None:
     """check config file
     """
+    # The EFFECTIVE user config first — the packaged path used to be the
+    # only one printed, misleading users into editing site-packages,
+    # whose edits are wiped by the next pip upgrade.
+    print(f"生效配置文件（自定义请写这里，升级不会覆盖）: {CONF_PATH}")
     with importlib.resources.path("annoeva.config", "evaconf.yaml") as confpath:
-        print(f"配置文件路径: {str(confpath)}")
+        print(f"包内默认配置（只读，升级会被替换，请勿编辑）: {str(confpath)}")
         
     # add cron when user run conf command
     personal_config()

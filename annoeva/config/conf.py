@@ -304,6 +304,10 @@ def add_config_autoconf(autoconf_path: str, ptype: str = 'scrna') -> Path:
     if not isinstance(conf.get('autoconf'), dict):
         conf['autoconf'] = {}
     conf['autoconf'][ptype] = autoconf_path
-    with open(CONF_PATH, 'w', encoding='utf-8') as f:
+    # Atomic write (mirrors cronlist): a crash mid-dump must never leave
+    # the user's config truncated — the old direct open('w') could.
+    tmp = CONF_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
         yaml.safe_dump(conf, f, allow_unicode=True, sort_keys=False)
+    os.replace(tmp, CONF_PATH)
     return Path(CONF_PATH)
