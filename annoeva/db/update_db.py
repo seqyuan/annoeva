@@ -704,8 +704,11 @@ def stat(projectid: Optional[str], all: bool) -> None:
                 return
             
             # Define column widths for better alignment
+            # proid: 40 = 1.5x the old 27 — real project IDs (batch suffix +
+            # sample range) were being cut to 24 chars + '...', i.e. the one
+            # string users copy-paste into every other command.
             col_widths = {
-                'proid': 27,
+                'proid': 40,
                 'ptype': 25,
                 'dirstat': 7,
                 'info': 4,
