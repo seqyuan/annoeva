@@ -28,7 +28,7 @@
 3. 准备数据：
    - 将info.xlsx放入Info目录
    - 将分析数据放入Filter目录
-   - 创建go.sign文件
+   - 创建GO.sign文件
 
 4. 启动分析流程：
 

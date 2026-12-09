@@ -37,7 +37,7 @@ annoeva addproject -p <project_id> -t <pipeline_type> -d <workdir>
 
 功能说明：
 - 将新项目添加到监控系统中
-- 系统会自动检测项目目录中的info/info.xlsx和Filter/go.sign文件
+- 系统会自动检测项目目录中的info/info.xlsx和Filter/GO.sign文件
 - 当两个文件都存在时，自动开始分析流程
 
 ### 查看项目状态
@@ -61,10 +61,10 @@ annoeva rerun -p <project_id> [-a]
 - `-p/--projectid`: 需要重运行的项目ID
 - `-a/--all`: 从自动配置开始重新运行，并重置 dirstat/info/data 状态让 cron 重新扫描（可选标志）
 
-信息搜集表传错的处理流程：
-1. 手动删除（或替换）`info/info.xlsx`
-2. 执行 `annoeva rerun -p <project_id> -a`
-3. 项目回到 `-` 等待状态；新信息搜集表上传后 cron 自动检测并继续分析，无需再次手动操作
+信息搜集表或数据传错的处理流程（两者机制完全对称）：
+1. 信息表错：删除（或替换）`info/info.xlsx`；数据错：删除 `Filter/GO.sign`，更换数据后重建 GO.sign（数据必须完整就位后再建 sign，系统只检测存在性不校验内容）
+2. 执行 `annoeva rerun -p <project_id> -a`（只删文件不 rerun -a 无效：DB 缓存的 Y 状态不会自动失效）
+3. 项目回到 `-` 等待状态；缺失的文件重新上传后 cron 自动检测并继续分析，无需再次手动操作；未删除的文件（如 info.xlsx 正确时）重扫会自动置回 Y，不必重传
 
 两种 rerun 都会清理上一轮的 `work.sh.sign/.o/.e`，避免旧 sign 文件把失败的重跑误判为 done；运行中的项目会先验证进程身份再终止，防止误杀 pid 复用后的无关进程。
 
@@ -124,7 +124,7 @@ annoeva cron -m <mode>
 **模式1详细流程：**
 1. **项目状态检查**：遍历所有状态为'run'或'-'的项目
 2. **目录状态检查**：验证info/、Filter/、Analysis/目录是否存在
-3. **文件状态检查**：检查info/info.xlsx和Filter/go.sign文件
+3. **文件状态检查**：检查info/info.xlsx和Filter/GO.sign文件
 4. **自动配置执行**：当文件和目录都准备好时，执行autoconf程序
 5. **工作脚本执行**：配置成功后，自动执行work.sh脚本
 6. **状态监控**：持续监控运行中的项目状态
@@ -197,12 +197,12 @@ annoeva conf
 ## 项目结构要求
 每个项目目录必须包含以下子目录：
 - `info/`: 存放客户信息表info.xlsx
-- `Filter/`: 存放分析所需数据，数据整理齐全后需要有go.sign标志文件
+- `Filter/`: 存放分析所需数据，数据整理齐全后需要有GO.sign标志文件（注意大写，Linux 区分大小写）
 - `Analysis/`: 分析结果输出目录
 
 ## 自动执行流程
 1. 添加项目后，系统会持续监控项目目录
-2. 当检测到info/info.xlsx和Filter/go.sign文件都存在时
+2. 当检测到info/info.xlsx和Filter/GO.sign文件都存在时
 3. 根据项目类型调用对应的autoconfig程序
 4. 生成work.sh脚本并自动执行
 5. 记录执行状态到数据库

@@ -466,8 +466,10 @@ def test_rerun_all_resets_scan_states_and_removes_stale_sign(monkeypatch, tmp_pa
         assert pid == 0
     finally:
         db.close_db()
-    # info.xlsx absent -> waiting message
-    assert "等待新信息搜集表" in capsys.readouterr().out
+    # both trigger files absent -> waiting message names both
+    out = capsys.readouterr().out
+    assert "info/info.xlsx" in out and "Filter/GO.sign" in out
+    assert "等待重新上传" in out
 
 
 def test_rerun_all_warns_when_info_file_still_present(monkeypatch, tmp_path, capsys):
@@ -486,7 +488,31 @@ def test_rerun_all_warns_when_info_file_still_present(monkeypatch, tmp_path, cap
 
     update_db.rerun("P001", all=True)
 
-    assert "仍存在" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "仍存在" in out and "info/info.xlsx" in out
+    # GO.sign absent -> also reported as waiting
+    assert "Filter/GO.sign" in out and "等待重新上传" in out
+
+
+def test_rerun_all_warns_when_go_sign_still_present(monkeypatch, tmp_path, capsys):
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    (tmp_path / "Analysis").mkdir()
+    filterdir = tmp_path / "Filter"
+    filterdir.mkdir()
+    (filterdir / "GO.sign").write_text("", encoding="utf-8")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "err")
+    db.close_db()
+
+    update_db.rerun("P001", all=True)
+
+    out = capsys.readouterr().out
+    assert "仍存在" in out and "Filter/GO.sign" in out
+    assert "info/info.xlsx" in out and "等待重新上传" in out
 
 
 def test_rerun_plain_removes_stale_sign(monkeypatch, tmp_path):

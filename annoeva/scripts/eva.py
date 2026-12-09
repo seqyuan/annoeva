@@ -70,7 +70,7 @@ def addproject_cli(projectid: Optional[str], pipetype: str, workdir: str) -> Non
         workdir: Path to project directory containing required subdirectories
         
     The system will automatically start analysis if both info/info.xlsx and 
-    Filter/go.sign files are detected in the project directory.
+    Filter/GO.sign files are detected in the project directory.
     """
     addproject(projectid, pipetype, workdir)
 

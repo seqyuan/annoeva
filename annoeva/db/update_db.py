@@ -211,12 +211,17 @@ def rerun(projectid: str, all: bool) -> None:
             tbj.update_tb_value_sql(projectid, 'autoconf', 'N')
             tbj.update_tb_value_sql(projectid, 'conf_stde', '')
             tbj.update_tb_value_sql(projectid, 'run_num', 0)
-            infofile = f'{project.workdir}/info/info.xlsx'
-            if os.path.isfile(infofile):
-                print(f"注意: {infofile} 仍存在，下轮扫描将复用它；"
-                      f"如需更换请先替换或删除该文件，项目将在新表就位后自动继续")
-            else:
-                print(f"info.xlsx 已不存在，项目将保持 '-' 等待新信息搜集表，上传后自动继续")
+            triggers = (
+                ('info/info.xlsx', f'{project.workdir}/info/info.xlsx'),
+                ('Filter/GO.sign', f'{project.workdir}/Filter/GO.sign'),
+            )
+            present = [name for name, path in triggers if os.path.isfile(path)]
+            missing = [name for name, path in triggers if not os.path.isfile(path)]
+            if present:
+                print(f"注意: {', '.join(present)} 仍存在，下轮扫描将复用；"
+                      f"如需更换请先替换或删除，项目将在新文件就位后自动继续")
+            if missing:
+                print(f"{', '.join(missing)} 已不存在，项目将保持 '-' 等待重新上传，就位后自动继续")
         tbj.conn.commit()
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")
