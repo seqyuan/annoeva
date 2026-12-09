@@ -230,12 +230,29 @@ def get_annoeva_cron_cmd() -> str:
         return shlex.join([sys.executable, '-m', 'annoeva.scripts.eva'])
     raise RuntimeError("无法定位 annoeva 可执行入口，拒绝写入 crontab")
 
-def _is_annoeva_entry(cmdline) -> bool:
-    """True if argv looks like an annoeva invocation (console script or -m)."""
-    for arg in cmdline:
-        if arg and (arg == 'annoeva.scripts.eva' or os.path.basename(arg) == 'annoeva'):
-            return True
-    return False
+def _annoeva_subcmd(cmdline):
+    """D5: anchor the annoeva entry at the FRONT of argv, return subcommand.
+
+    Real shapes (shebang scripts put the INTERPRETER at argv[0]):
+      ['annoeva', 'run', ...]                          -> 'run'
+      [python, '/prefix/bin/annoeva', 'run', ...]      -> 'run'
+      [sh, '/path/annoeva', 'autoconf', ...]           -> 'autoconf'
+      [python3.11, '-m', 'annoeva.scripts.eva', 'run', ...] -> 'run'
+    grep/editor merely MENTIONING the tokens later in argv -> None.
+    """
+    if not cmdline or not cmdline[0]:
+        return None
+    head = os.path.basename(cmdline[0])
+    if head == 'annoeva' and len(cmdline) > 1:
+        return cmdline[1]
+    if (len(cmdline) > 2
+            and (head.startswith('python') or head in ('sh', 'bash', 'dash'))
+            and os.path.basename(cmdline[1]) == 'annoeva'):
+        return cmdline[2]
+    if (len(cmdline) > 3 and head.startswith('python')
+            and cmdline[1] == '-m' and cmdline[2] == 'annoeva.scripts.eva'):
+        return cmdline[3]
+    return None
 
 
 def _arg_path_matches(arg, worksh, worksh_abs, target_real, proc) -> bool:
@@ -277,8 +294,8 @@ def cmdline_matches_worksh(cmdline, worksh: str, proc=None) -> bool:
     worksh_abs = os.path.abspath(worksh)
     target_real = os.path.realpath(worksh_abs)
 
-    # Shape 1: annoeva run wrapper
-    if _is_annoeva_entry(cmdline) and 'run' in cmdline:
+    # Shape 1: annoeva run wrapper (entry anchored at argv[0], D5)
+    if _annoeva_subcmd(cmdline) == 'run':
         for i in range(len(cmdline) - 1):
             if cmdline[i] in ('-w', '--worksh') and \
                     _arg_path_matches(cmdline[i + 1], worksh, worksh_abs, target_real, proc):
@@ -303,7 +320,7 @@ def cmdline_matches_autoconf(cmdline, proid) -> bool:
     """
     if not cmdline or not proid:
         return False
-    if 'autoconf' not in cmdline or not _is_annoeva_entry(cmdline):
+    if _annoeva_subcmd(cmdline) != 'autoconf':
         return False
     proid = str(proid)
     for i in range(len(cmdline) - 1):

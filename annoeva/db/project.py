@@ -223,7 +223,17 @@ class Project:
         # Preserve the previous attempt's logs before generate_shell
         # wipes autoconf.sh.* and this attempt overwrites .o/.e.
         self._rotate_autoconf_logs(f'{self.workdir}/{analysis_dir}')
-        aufoconf_programe = get_config_autoconf(self.ptype)
+        try:
+            aufoconf_programe = get_config_autoconf(self.ptype)
+        except Exception as e:
+            # C26: readable config errors land in autoconf.sh.e, not just
+            # a traceback in wrapper.log.
+            with open(conf_stdout, 'w'):
+                pass
+            with open(conf_stderr, 'w') as f:
+                f.write(f'配置读取失败: {e}\n')
+            self._finalize_autoconf(sqldb, 'err', conf_stderr, retry)
+            return
         if aufoconf_programe is None:
             with open(conf_stdout, 'w'):
                 pass

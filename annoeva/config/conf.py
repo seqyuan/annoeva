@@ -5,7 +5,6 @@ import subprocess
 import time
 from dataclasses import dataclass
 from annoeva._utils import _get_yaml_data
-import subprocess
 import importlib.resources
 from pathlib import Path
 import os
@@ -15,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from annoeva.db.database import SQLiteDB
-from annoeva.paths import DB_PATH, DB_DIR, CONF_PATH, SCAN_INTERVAL_SECONDS
+from annoeva.paths import DB_PATH, DB_DIR, CONF_PATH, SCAN_INTERVAL_SECONDS, ANNOEVA_HOME
 
 def personal_config():
     """Initialize personal configuration for annoeva.
@@ -104,7 +103,8 @@ class cronlist(object):
         # cron's bare environment would otherwise read a different DB.
         env_prefix = ''
         if os.environ.get('ANNOEVA_HOME'):
-            env_prefix = f'env ANNOEVA_HOME={shlex.quote(os.environ["ANNOEVA_HOME"])} '
+            # D12: the normalized absolute value, never the raw env string
+            env_prefix = f'env ANNOEVA_HOME={shlex.quote(ANNOEVA_HOME)} '
         line1 = f'*/{SCAN_INTERVAL_SECONDS // 60} * * * * {env_prefix}{self.program} cron -m 1   {marker1}'
         # C2: 00:00 collides with */18 (which fires at :00) every month;
         # 03:07 never collides, so the monthly cleanup actually runs.
@@ -239,12 +239,22 @@ def get_config_autoconf(ptype: str = 'scrna') -> Path:
     2. Default package configuration (evaconf.yaml)
     """
     # 优先级1：用户自定义配置文件（如 ~/.annoeva/annoeva.yaml）
+    # C26: a broken YAML / non-string value must surface as a READABLE
+    # error (the caller writes it to autoconf.sh.e), not a bare traceback
+    # buried in wrapper.log.
     user_config = os.path.expanduser(f'{DB_DIR}/annoeva.yaml')
     if os.path.isfile(user_config):
-        conf = _get_yaml_data(user_config)
-        if 'autoconf' in conf:
-            if conf['autoconf'] is not None and ptype in conf['autoconf']:
-                return conf['autoconf'][ptype]
+        try:
+            conf = _get_yaml_data(user_config) or {}
+        except yaml.YAMLError as e:
+            raise ValueError(f"配置文件损坏 {user_config}: {e}")
+        section = conf.get('autoconf')
+        if isinstance(section, dict) and ptype in section:
+            val = section[ptype]
+            if val is not None and not isinstance(val, str):
+                raise ValueError(f"autoconf.{ptype} 配置值非法（应为路径字符串）: {val!r}")
+            if val:
+                return val
     
     # 优先级2：包内默认配置文件
     try:

@@ -11,6 +11,9 @@ import os
 from pathlib import Path
 
 ANNOEVA_HOME = os.environ.get('ANNOEVA_HOME') or str(Path.home() / '.annoeva')
+# D12: normalize immediately — a relative env value means different
+# directories in the shell and in cron (cwd=$HOME).
+ANNOEVA_HOME = os.path.abspath(os.path.expanduser(ANNOEVA_HOME))
 
 DB_DIR = ANNOEVA_HOME
 DB_PATH = os.path.join(ANNOEVA_HOME, 'projects.db')
@@ -48,13 +51,21 @@ def fs_type(path):
 
 
 def warn_if_network_fs() -> None:
-    """B5: loud warning when ANNOEVA_HOME sits on a network filesystem.
-    C21: interactive only — cron gets the webhook/heartbeat channels."""
+    """B5/D9: network-fs risk manifests on the CRON side — silence there
+    must not mean invisibility. Interactive: print; cron: webhook (24h
+    dedup)."""
     import sys
-    if not sys.stdout.isatty():
-        return
     t = fs_type(ANNOEVA_HOME)
-    if t in NETWORK_FS:
-        print(f"警告: ANNOEVA_HOME ({ANNOEVA_HOME}) 位于网络文件系统 ({t})，"
-              f"SQLite WAL 与文件锁可能不可靠/挂起；"
-              f"建议 export ANNOEVA_HOME 指向节点本地盘")
+    if t not in NETWORK_FS:
+        return
+    msg = (f"ANNOEVA_HOME ({ANNOEVA_HOME}) 位于网络文件系统 ({t})，"
+           f"SQLite WAL 与文件锁可能不可靠/挂起；"
+           f"建议 export ANNOEVA_HOME 指向节点本地盘")
+    if sys.stdout.isatty():
+        print(f"警告: {msg}")
+    else:
+        try:
+            from annoeva.notify import notify_text_dedup  # lazy: avoid cycle
+            notify_text_dedup(f"[annoeva 存储风险] {msg}", 'nfs_home', 86400)
+        except Exception:
+            pass

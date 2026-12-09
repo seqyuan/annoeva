@@ -281,15 +281,18 @@ def test_check_info_rejects_zero_byte(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _spawn_fake_worker(proid):
+def _spawn_fake_worker(proid, tmp_path):
+    # D5: argv[0]-anchored entry — an executable named annoeva that sleeps
+    fake_bin = tmp_path / "annoeva"
+    fake_bin.write_text("#!/bin/sh\nsleep 15\n:\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
     return subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(15)",
-         "-m", "annoeva.scripts.eva", "autoconf", "-p", proid],
+        [str(fake_bin), "autoconf", "-p", proid],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def test_kill_autoconf_worker(tmp_path):
-    proc = _spawn_fake_worker("P1")
+    proc = _spawn_fake_worker("P1", tmp_path)
     try:
         time.sleep(0.3)
         assert kill_autoconf_worker("P1") == KILLED
@@ -309,7 +312,7 @@ def test_rerun_kills_live_autoconf_worker(monkeypatch, tmp_path):
     db.insert_tb_sql("P1", "scrna", str(tmp_path))
     db.update_tb_value_sql("P1", "autoconf", "running")
     db.close_db()
-    proc = _spawn_fake_worker("P1")
+    proc = _spawn_fake_worker("P1", tmp_path)
     try:
         time.sleep(0.3)
         update_db.rerun("P1", all=True)

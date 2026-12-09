@@ -19,7 +19,6 @@ import os
 import socket
 import time
 import urllib.request
-from pathlib import Path
 from typing import Optional
 
 from annoeva._utils import _get_yaml_data

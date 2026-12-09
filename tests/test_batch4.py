@@ -235,11 +235,13 @@ def test_cmdline_matches_autoconf_tokens():
 
 def test_check_autoconf_stat_waits_for_live_worker(monkeypatch, tmp_path):
     dbpath = _seed(tmp_path, autoconf="running")
-    # realistic worker-shaped argv: the -c script sleeps; the trailing
-    # tokens make cmdline_matches_autoconf's entry check pass harmlessly
+    # D5: entry is anchored at argv[0] — use an executable NAMED annoeva
+    # (a sleep script) so the shape matches without running real code
+    fake_bin = tmp_path / "annoeva"
+    fake_bin.write_text("#!/bin/sh\nsleep 15\n:\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
     proc = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(15)",
-         "-m", "annoeva.scripts.eva", "autoconf", "-p", "P1"],
+        [str(fake_bin), "autoconf", "-p", "P1"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(0.3)

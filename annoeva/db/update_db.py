@@ -15,7 +15,6 @@ from pandas import read_sql
 from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime, timedelta
-import psutil
 from annoeva._utils import (kill_worksh_tree, decorate_shell, _get_yaml_data,
                             resolve_worksh_pid, kill_autoconf_worker,
                             KILLED, NOT_RUNNING, FAILED)
@@ -283,9 +282,12 @@ def addproject(projectid: str, pipetype: str, workdir: str) -> None:
     except ValueError as e:
         print(f"无法添加项目: {e}")
         return
-    except sqlite3.IntegrityError:
-        # B2: friendly message instead of a raw traceback
-        print(f"项目 {projectid} 已存在，如需重跑请用 annoeva rerun -p {projectid}")
+    except sqlite3.IntegrityError as e:
+        # B2/D13: distinguish proid conflict from the workdir UNIQUE index
+        if 'workdir' in str(e):
+            print("该目录已被其他项目监控（并发添加或路径写法差异），请用 annoeva stat 核对")
+        else:
+            print(f"项目 {projectid} 已存在，如需重跑请用 annoeva rerun -p {projectid}")
         return
     except sqlite3.Error as e:
         print(f"Failed to add project: {e}")
@@ -579,12 +581,17 @@ def doctor() -> None:
 
 
 def _warn_stale_scan() -> None:
-    """C11 (cheap dead-man's switch): stat is what the on-call engineer
-    looks at daily — surface a stale/absent scan heartbeat right there."""
+    """C11/D8: stat is what the on-call engineer looks at daily — always
+    show the last scan's age/size/duration (the data that decides whether
+    C12/C13 scale work is ever needed), plus a red warning when stale."""
     try:
         with open(HEARTBEAT_PATH) as f:
             hb = json.load(f)
         age = time.time() - float(hb.get('ts', 0))
+        summary = f"最后扫描: {int(age // 60)} 分钟前"
+        if 'projects' in hb:
+            summary += f" | {hb['projects']} 个项目 | {hb.get('seconds', '?')}s"
+        print(summary)
         if age > 3 * SCAN_INTERVAL_SECONDS:
             print(f"\033[31m警告: cron 已 {int(age // 60)} 分钟未成功扫描"
                   f"（最后: {hb.get('proid') or '-'}/{hb.get('phase')}），"
@@ -629,7 +636,7 @@ def stat(projectid: Optional[str], all: bool) -> None:
             # state — show it, its worker pid, and the relevant log tail.
             status_str = (
                 f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\n"
-                f"pstat: {status['pstat']}  autoconf: {status['autoconf']}  run_num: {status['run_num']}\n"
+                f"pstat: {status['pstat']}  autoconf: {status['autoconf']}\n"
                 f"pid: {status['pid']}  conf_pid: {status.get('conf_pid')}\n"
                 f"work.sh stderr: {worksh}.e")
             print(status_str)
@@ -638,6 +645,13 @@ def stat(projectid: Optional[str], all: bool) -> None:
                 print(_read_log_tail(f'{worksh}.e'))
             elif status['autoconf'] == 'err':
                 log = status.get('conf_stde') or f"{status['workdir']}/Analysis/autoconf.sh.e"
+                # D14: infinite retry must be VISIBLE — last attempt age
+                # from the log's mtime, zero schema changes.
+                try:
+                    age_min = int((time.time() - os.path.getmtime(log)) // 60)
+                    print(f"autoconf 持续失败中（每 {SCAN_INTERVAL_SECONDS // 60} 分钟自动重试，最近尝试 {age_min} 分钟前）")
+                except OSError:
+                    pass
                 print(f"--- {log} 末尾 ---")
                 print(_read_log_tail(log))
         else:
