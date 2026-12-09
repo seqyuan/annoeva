@@ -2,6 +2,7 @@ import socket
 import re
 import shlex
 import subprocess
+import time
 from dataclasses import dataclass
 from annoeva._utils import _get_yaml_data
 import subprocess
@@ -49,19 +50,32 @@ class cronlist(object):
         self.confdir = os.path.dirname(self.confpath)
         if not os.path.exists(self.confdir):
             os.makedirs(self.confdir, exist_ok=True)
-        if not os.path.exists(self.confpath):
-            with open(self.confpath, 'w') as f:
-                f.write(f'cronnode: {socket.gethostname()}\nwebhook:\n  url:\nautoconf:\n  scrna: /path/example/autoconf\n')
-        else:
-            conf = _get_yaml_data(self.confpath)
-            if 'cronnode' not in conf:
-                with open(self.confpath, 'a') as f:
-                    f.write(f'cronnode: {socket.gethostname()}\nwebhook:\n  url:\nautoconf:\n  scrna: /path/example/autoconf\n')
-            else:
-                cronnode = conf["cronnode"]
-                if cronnode != socket.gethostname():
-                    sys.stderr.write(f"Please run annoeva on {cronnode}\nYou can change the default node by modified {self.confpath}\n")
-                    sys.exit(1)
+        # C8: NEVER text-append to YAML — duplicate keys make the appended
+        # defaults silently overwrite the user's webhook/autoconf values.
+        # Always load -> merge missing keys -> atomic dump.
+        conf = {}
+        if os.path.exists(self.confpath):
+            conf = _get_yaml_data(self.confpath) or {}
+            cronnode = conf.get('cronnode')
+            if cronnode and str(cronnode).split('.')[0].casefold() != \
+                    socket.gethostname().split('.')[0].casefold():
+                sys.stderr.write(f"Please run annoeva on {cronnode}\nYou can change the default node by modified {self.confpath}\n")
+                sys.exit(1)
+        changed = not os.path.exists(self.confpath)
+        if 'cronnode' not in conf:
+            conf['cronnode'] = socket.gethostname()
+            changed = True
+        if 'webhook' not in conf:
+            conf['webhook'] = {'url': None}
+            changed = True
+        if 'autoconf' not in conf:
+            conf['autoconf'] = {'scrna': '/path/example/autoconf'}
+            changed = True
+        if changed:
+            tmp = self.confpath + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                yaml.safe_dump(conf, f, allow_unicode=True, sort_keys=False)
+            os.replace(tmp, self.confpath)
 
     def add_cron(self):
         """Register/upgrade the two annoeva crontab lines (B12/§2.3).
@@ -79,8 +93,15 @@ class cronlist(object):
         crontable = str(stdoutput, 'utf-8').split('\n')
 
         marker1, marker2 = '# annoeva:cron:1', '# annoeva:cron:2'
-        line1 = f'*/18 * * * * {self.program} cron -m 1   {marker1}'
-        line2 = f'0 0 1 * * {self.program} cron -m 2   {marker2}'
+        # C10: pin ANNOEVA_HOME into the crontab when it is overridden —
+        # cron's bare environment would otherwise read a different DB.
+        env_prefix = ''
+        if os.environ.get('ANNOEVA_HOME'):
+            env_prefix = f'env ANNOEVA_HOME={shlex.quote(os.environ["ANNOEVA_HOME"])} '
+        line1 = f'*/18 * * * * {env_prefix}{self.program} cron -m 1   {marker1}'
+        # C2: 00:00 collides with */18 (which fires at :00) every month;
+        # 03:07 never collides, so the monthly cleanup actually runs.
+        line2 = f'7 3 1 * * {env_prefix}{self.program} cron -m 2   {marker2}'
         legacy1 = re.compile(r'(annoeva|annoeva\.scripts\.eva)\s+cron\s+-m\s+1\b')
         legacy2 = re.compile(r'(annoeva|annoeva\.scripts\.eva)\s+cron\s+-m\s+2\b')
 
@@ -112,13 +133,25 @@ class cronlist(object):
         if not changed:
             return
 
-        pipe = os.popen('crontab', 'w')
-        for line in newtable:
-            if line == '':
-                continue
-            pipe.write(line + '\n')
-        pipe.flush()
-        pipe.close()
+        # C7: backup first; install the FULL table in one shot and check
+        # the exit code — this is the only code that can destroy the
+        # user's global crontab, it must never claim success blindly.
+        backup = None
+        try:
+            os.makedirs(DB_DIR, exist_ok=True)
+            backup = os.path.join(DB_DIR, f'crontab.bak.{int(time.time())}')
+            with open(backup, 'w', encoding='utf-8') as f:
+                f.write(str(stdoutput, 'utf-8'))
+        except OSError:
+            backup = None
+        table = '\n'.join(line for line in newtable if line != '') + '\n'
+        r = subprocess.run(['crontab', '-'], input=table.encode('utf-8'),
+                           capture_output=True)
+        if r.returncode != 0:
+            sys.stderr.write(f"crontab 写入失败 (exit {r.returncode}): "
+                             f"{r.stderr.decode(errors='replace')[:200]}\n")
+            if backup:
+                sys.stderr.write(f"原 crontab 已备份: {backup}\n")
 
 def get_kill_hook(ptype: str = 'scrna'):
     """Per-ptype scheduler-side kill hook (B8), e.g. a qdel wrapper.

@@ -17,7 +17,7 @@ from annoeva import paths
 from annoeva.db import update_db
 from annoeva.db.database import SQLiteDB
 from annoeva.config import conf as conf_mod
-from annoeva._utils import kill_worksh_tree
+from annoeva._utils import kill_worksh_tree, KILLED, NOT_RUNNING, FAILED
 from test_project import DummyDB, make_project
 
 REPO_ROOT = str(Path(annoeva.__file__).resolve().parent.parent)
@@ -76,6 +76,8 @@ def test_cron_runs_on_matching_node(monkeypatch, tmp_path):
 
 
 def test_nfs_warning(monkeypatch, capsys):
+    import sys
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(paths, "fs_type", lambda p: "nfs4")
     paths.warn_if_network_fs()
     out = capsys.readouterr().out
@@ -153,7 +155,7 @@ def test_leader_killpg_catches_background_children(tmp_path):
     kids = [c.pid for c in psutil.Process(proc.pid).children(recursive=True)]
     assert kids  # background + foreground sleeps
 
-    assert kill_worksh_tree(proc.pid, str(worksh)) is True
+    assert kill_worksh_tree(proc.pid, str(worksh)) == KILLED
     proc.wait(timeout=5)  # reap the leader: a zombie keeps the pgid alive
 
     deadline = time.time() + 3
@@ -174,7 +176,7 @@ def test_non_leader_falls_back_to_tree_and_spares_caller_group(tmp_path):
     time.sleep(0.3)
     assert os.getpgid(proc.pid) != proc.pid
     my_pgid = os.getpgid(0)
-    assert kill_worksh_tree(proc.pid, str(worksh)) is True
+    assert kill_worksh_tree(proc.pid, str(worksh)) == KILLED
     proc.wait(timeout=5)
     # caller's group untouched (we are alive and still in it)
     assert os.getpgid(0) == my_pgid
@@ -199,14 +201,25 @@ def test_kill_hook_called_before_local_kill(monkeypatch, tmp_path):
     db = SQLiteDB(dbpath=dbpath)
     db.insert_tb_sql("P1", "scrna", str(tmp_path))
     db.update_tb_value_sql("P1", "pstat", "run")
-    db.update_tb_value_sql("P1", "pid", 0)  # nothing to kill locally
+    worksh = tmp_path / "Analysis" / "work.sh"
+    worksh.write_text("#!/bin/sh\nsleep 15\n", encoding="utf-8")
+    proc = subprocess.Popen(["sh", str(worksh)])
+    time.sleep(0.3)
+    db.update_tb_value_sql("P1", "pid", proc.pid)
+    db.update_tb_value_sql("P1", "worksh", str(worksh))
     db.close_db()
 
-    update_db.rerun("P1", all=False)
+    try:
+        update_db.rerun("P1", all=False)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
 
     assert marker.exists()
     args = marker.read_text().split()
-    assert args[0] == "P1" and args[1] == str(tmp_path)
+    # C5: the hook receives the VERIFIED pid, not the raw DB value
+    assert args[0] == "P1" and args[1] == str(tmp_path) and args[2] == str(proc.pid)
 
 
 def test_kill_hook_failure_warns_but_continues(monkeypatch, tmp_path, capsys):
@@ -218,10 +231,20 @@ def test_kill_hook_failure_warns_but_continues(monkeypatch, tmp_path, capsys):
     db = SQLiteDB(dbpath=dbpath)
     db.insert_tb_sql("P1", "scrna", str(tmp_path))
     db.update_tb_value_sql("P1", "pstat", "run")
-    db.update_tb_value_sql("P1", "pid", 0)
+    worksh = tmp_path / "Analysis" / "work.sh"
+    worksh.write_text("#!/bin/sh\nsleep 15\n", encoding="utf-8")
+    proc = subprocess.Popen(["sh", str(worksh)])
+    time.sleep(0.3)
+    db.update_tb_value_sql("P1", "pid", proc.pid)
+    db.update_tb_value_sql("P1", "worksh", str(worksh))
     db.close_db()
 
-    update_db.rerun("P1", all=False)
+    try:
+        update_db.rerun("P1", all=False)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
 
     assert "kill_hook 退出码 3" in capsys.readouterr().out
     db = SQLiteDB(dbpath=dbpath)
@@ -239,7 +262,7 @@ def test_delete_aborts_when_kill_fails_and_pid_alive(monkeypatch, tmp_path, caps
     db.update_tb_value_sql("P1", "pstat", "run")
     db.update_tb_value_sql("P1", "pid", os.getpid())
     db.close_db()
-    monkeypatch.setattr("annoeva.db.database.kill_worksh_tree", lambda *a, **k: False)
+    monkeypatch.setattr("annoeva.db.database.kill_worksh_tree", lambda *a, **k: FAILED)
 
     db = SQLiteDB(dbpath=dbpath)
     try:
@@ -258,7 +281,7 @@ def test_delete_proceeds_when_pid_already_gone(monkeypatch, tmp_path):
     db.update_tb_value_sql("P1", "pstat", "run")
     db.update_tb_value_sql("P1", "pid", 999999999)
     db.close_db()
-    monkeypatch.setattr("annoeva.db.database.kill_worksh_tree", lambda *a, **k: False)
+    monkeypatch.setattr("annoeva.db.database.kill_worksh_tree", lambda *a, **k: NOT_RUNNING)
 
     db = SQLiteDB(dbpath=dbpath)
     try:
@@ -292,7 +315,7 @@ def test_cleanup_boundaries_and_guards(monkeypatch, tmp_path):
         db.cur.execute(
             "INSERT INTO projects (user, proid, ptype, workdir, pstat, etime, run_num) "
             "VALUES ('u', ?, 'scrna', ?, ?, ?, 0)",
-            (proid, str(tmp_path), pstat, etime))
+            (proid, f"{tmp_path}/{proid}", pstat, etime))
     db.conn.commit()
     db.close_db()
 

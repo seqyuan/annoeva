@@ -15,7 +15,6 @@ documentation = "https://github.com/seqyuan/annoeva#readme"
 include = [
     { path = "annoeva/config/evaconf.yaml", format = "sdist" },
     { path = "annoeva/config/*.yaml", format = ["wheel"] },
-    { path = "annoeva/config/*.db", format = ["wheel"] },
     { path = "annoeva/config/*.py" }
 ]
 classifiers = [

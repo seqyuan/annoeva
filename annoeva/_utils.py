@@ -35,14 +35,14 @@ def generate_shell(shell: str, content: str, finish_string: str = "Live_long_and
         >>> generate_shell("run_pipeline.sh", "python main.py", "Pipeline completed")
     """
     shell = str(shell)
-    print(shell, content)
-    
-    # Clean up any existing related files
-    for file in glob.glob(shell + '.*'):
-        os.remove(file)
-        
-    # Write new shell script
-    with open(shell, 'w') as f:
+    if sys.stdout.isatty():  # C21: no cron mail storm from routine prints
+        print(shell, content)
+
+    # C1: atomic write — a running `sh` keeps the OLD inode; in-place
+    # truncation would make it interpret the new file at stale offsets.
+    # C17: explicit utf-8 (GBK locales would crash/mojibake).
+    tmp = f'{shell}.tmp.{os.getpid()}'
+    with open(tmp, 'w', encoding='utf-8') as f:
         f.write('#!/bin/bash\n')
         f.write('echo ==========start at : `date -d today +"%Y-%m-%d %H:%M:%S"` ==========\n')
         f.write(content + ' && ' + '\\\n')
@@ -50,6 +50,17 @@ def generate_shell(shell: str, content: str, finish_string: str = "Live_long_and
         f.write('echo -e \"\\n\"' + finish_string + ' 1>&2 && \\\n')
         f.write('echo ' + finish_string + ' > ' + shlex.quote(shell + '.sign') + '\n')
         f.write('sleep 10s')
+    os.replace(tmp, shell)
+
+    # Clean up stale artifacts AFTER the replace (a failed write must not
+    # leave the project without a script).
+    for file in glob.glob(shell + '.*'):
+        if '.tmp.' in os.path.basename(file):
+            continue  # never delete a concurrent writer's temp file
+        try:
+            os.remove(file)
+        except OSError:
+            pass
 
 def decorate_shell(shell: str, finish_string: str = "Live_long_and_prosper") -> None:
     """Add standardized formatting and logging to an existing shell script.
@@ -78,12 +89,9 @@ def decorate_shell(shell: str, finish_string: str = "Live_long_and_prosper") -> 
     if finish_string in content:
         return
 
-    # Clean up any existing related files
-    for file in glob.glob(shell + '.*'):
-        os.remove(file)
-
-    # Write decorated shell script
-    with open(shell, 'w') as f:
+    # C1/C17: atomic replace + explicit utf-8 (see generate_shell).
+    tmp = f'{shell}.tmp.{os.getpid()}'
+    with open(tmp, 'w', encoding='utf-8') as f:
         f.write('#!/bin/bash\n')
         f.write('echo ==========start at : `date -d today +"%Y-%m-%d %H:%M:%S"` ==========\n')
         f.write(content + ' && ' + '\\\n')
@@ -91,6 +99,15 @@ def decorate_shell(shell: str, finish_string: str = "Live_long_and_prosper") -> 
         f.write('echo -e \"\\n\"' + finish_string + ' 1>&2 && \\\n')
         f.write('echo ' + finish_string + ' > ' + shlex.quote(shell + '.sign') + '\n')
         f.write('sleep 10s')
+    os.replace(tmp, shell)
+
+    for file in glob.glob(shell + '.*'):
+        if '.tmp.' in os.path.basename(file):
+            continue
+        try:
+            os.remove(file)
+        except OSError:
+            pass
 
 
 def _get_yaml_data(yaml_file: str) -> Dict[str, Any]:
@@ -213,72 +230,84 @@ def get_annoeva_cron_cmd() -> str:
         return shlex.join([sys.executable, '-m', 'annoeva.scripts.eva'])
     raise RuntimeError("无法定位 annoeva 可执行入口，拒绝写入 crontab")
 
+def _is_annoeva_entry(cmdline) -> bool:
+    """True if argv looks like an annoeva invocation (console script or -m)."""
+    for arg in cmdline:
+        if arg and (arg == 'annoeva.scripts.eva' or os.path.basename(arg) == 'annoeva'):
+            return True
+    return False
+
+
+def _arg_path_matches(arg, worksh, worksh_abs, target_real, proc) -> bool:
+    """L1 token equality, then L2 basename prefilter + L3 realpath/cwd."""
+    if arg == worksh or arg == worksh_abs:
+        return True
+    if not arg or os.path.basename(arg) != os.path.basename(worksh_abs):
+        return False
+    path = arg
+    if not os.path.isabs(arg):
+        if proc is None:
+            return False
+        try:
+            path = os.path.join(proc.cwd(), arg)
+        except (psutil.AccessDenied, psutil.NoSuchProcess,
+                psutil.ZombieProcess, OSError):
+            return False
+    try:
+        return os.path.realpath(path) == target_real
+    except OSError:
+        return False
+
+
 def cmdline_matches_worksh(cmdline, worksh: str, proc=None) -> bool:
-    """Identity check: does this cmdline belong to a process running worksh?
+    """Identity check: is this process EXECUTING worksh (C6 executor shape)?
 
-    Three-level match (B6, replaces the dangerous substring check that
-    matched `tail -f work.sh.e` / `vim work.sh` and could kill innocent
-    processes):
-      L1: exact argv token equality (zero syscalls)
-      L2: basename prefilter to keep L3 cheap on full process scans
-      L3: realpath normalization; relative args resolved against the
-          process cwd (symlinks / `cd Analysis && sh work.sh` invocations).
-          Any cwd/realpath failure is conservatively False.
-
-    Known edge (N4): `--worksh=/path/work.sh` equals-form tokens pass L2
-    but fail L3; the wrapper always uses the space form.
-
-    Args:
-        cmdline: argv list of the process
-        worksh: work.sh path recorded for the project
-        proc: optional psutil.Process for cwd resolution in L3
+    Token equality alone still matched `vim work.sh` / `tail -f work.sh`
+    (the script itself, not just .e/.o). Matching now requires the shape
+    of an executor:
+      - a shell (sh/bash/dash) with worksh as a positional argument, or
+      - an annoeva entry with 'run' and an adjacent ('-w'|'--worksh', path)
+        option pair.
+    Path comparison keeps L1 token / L2 basename / L3 realpath+cwd levels.
+    Known edge (N4): '--worksh=<path>' equals-form tokens are not matched;
+    the wrapper always uses the space form.
     """
     if not worksh or not cmdline:
         return False
     worksh_abs = os.path.abspath(worksh)
-    # L1: exact token equality
-    for arg in cmdline:
-        if arg == worksh or arg == worksh_abs:
-            return True
-    # L2 + L3
-    base = os.path.basename(worksh_abs)
     target_real = os.path.realpath(worksh_abs)
-    cwd = None
-    for arg in cmdline:
-        if not arg or os.path.basename(arg) != base:
-            continue
-        path = arg
-        if not os.path.isabs(arg):
-            if proc is None:
-                continue
-            if cwd is None:
-                try:
-                    cwd = proc.cwd()
-                except (psutil.AccessDenied, psutil.NoSuchProcess,
-                        psutil.ZombieProcess, OSError):
-                    return False
-            path = os.path.join(cwd, arg)
-        try:
-            if os.path.realpath(path) == target_real:
+
+    # Shape 1: annoeva run wrapper
+    if _is_annoeva_entry(cmdline) and 'run' in cmdline:
+        for i in range(len(cmdline) - 1):
+            if cmdline[i] in ('-w', '--worksh') and \
+                    _arg_path_matches(cmdline[i + 1], worksh, worksh_abs, target_real, proc):
                 return True
-        except OSError:
-            continue
+
+    # Shape 2: a shell executing the script
+    exe = os.path.basename(cmdline[0]) if cmdline[0] else ''
+    if exe in ('sh', 'bash', 'dash'):
+        for arg in cmdline[1:]:
+            if arg and not arg.startswith('-') and \
+                    _arg_path_matches(arg, worksh, worksh_abs, target_real, proc):
+                return True
     return False
 
 
 def cmdline_matches_autoconf(cmdline, proid) -> bool:
-    """Identity check for an autoconf worker process (batch 4).
+    """Identity check for an autoconf WORKER (C6: executor shape).
 
-    Worker argv contains 'autoconf' plus the adjacent pair ('-p', proid).
-    Token-level, same philosophy as cmdline_matches_worksh.
+    Requires an annoeva entry + 'autoconf' + adjacent ('-p'|'--projectid',
+    proid) pair — arbitrary processes merely mentioning these tokens
+    (editors, greps, test harnesses) do not match.
     """
     if not cmdline or not proid:
         return False
-    if 'autoconf' not in cmdline:
+    if 'autoconf' not in cmdline or not _is_annoeva_entry(cmdline):
         return False
     proid = str(proid)
     for i in range(len(cmdline) - 1):
-        if cmdline[i] == '-p' and cmdline[i + 1] == proid:
+        if cmdline[i] in ('-p', '--projectid') and cmdline[i + 1] == proid:
             return True
     return False
 
@@ -320,73 +349,90 @@ def resolve_worksh_pid(pid, worksh: str) -> int:
     return target or 0
 
 
-def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
-    """Kill a project's process tree only after verifying its identity.
+# C15: three-state kill results — callers must distinguish "nothing is
+# running" (proceed with delete/rerun) from "could not kill" (abort).
+KILLED = 'killed'
+NOT_RUNNING = 'not_running'
+FAILED = 'failed'
 
-    Guards against PID reuse: the recorded pid is killed only if its
-    cmdline still references this project's work.sh. Otherwise scans for
-    the real running process; if none is found, nothing is killed.
 
-    B8/§2.1: for SESSION LEADERS (pgid == pid, i.e. launched with
-    start_new_session=True) kill the whole process group — catches
-    double-forked descendants the psutil tree walk misses. Non-leaders
-    (legacy wrappers) MUST fall back to the tree walk: their pgid belongs
-    to the spawning cron/CLI group and killpg would hit innocent
-    processes. Identity is re-verified right before signaling (TOCTOU).
+def _kill_verified(target: int, matches, sig=signal.SIGTERM) -> str:
+    """Kill an identity-verified pid; group-kill only for session leaders.
 
-    Args:
-        pid: Recorded process id (may be stale/reused; 0/None allowed)
-        worksh (str): Absolute path of the project's work.sh
-        sig: Signal to send (default: SIGTERM)
-
-    Returns:
-        bool: True if a matching process tree was killed, False otherwise
+    matches(cmdline, proc) -> bool is re-checked right before signaling
+    (TOCTOU). Non-leaders fall back to the psutil tree walk: their pgid
+    belongs to the spawning cron/CLI group (§2.1).
     """
-    if not worksh:
-        print("worksh 路径为空，无法验证进程身份，拒绝 kill")
-        return False
-    target = resolve_worksh_pid(pid, worksh)
-    if not target:
-        print(f"未找到 {worksh} 对应的运行进程")
-        return False
-
     try:
         proc = psutil.Process(target)
         create_time = proc.create_time()
         pgid = os.getpgid(target)
     except (psutil.NoSuchProcess, ProcessLookupError):
-        return True  # already gone
+        return NOT_RUNNING
     except (psutil.AccessDenied, PermissionError):
-        return kill_process_tree(target, sig=sig)
+        return KILLED if kill_process_tree(target, sig=sig) else FAILED
 
     if pgid != target:
-        # NOT a session leader: killpg would signal an unrelated group.
-        return kill_process_tree(target, sig=sig)
+        return KILLED if kill_process_tree(target, sig=sig) else FAILED
 
-    # Session leader: re-verify identity, then kill the group.
     try:
         proc = psutil.Process(target)
-        if (proc.create_time() != create_time
-                or not cmdline_matches_worksh(proc.cmdline(), worksh, proc)):
+        if proc.create_time() != create_time or not matches(proc.cmdline(), proc):
             print("kill 前二次校验失败，进程身份已变化，拒杀")
-            return False
+            return FAILED
         os.killpg(pgid, sig)
     except (psutil.NoSuchProcess, ProcessLookupError):
-        return True
+        return NOT_RUNNING
     except (psutil.AccessDenied, PermissionError):
-        return kill_process_tree(target, sig=sig)
+        return KILLED if kill_process_tree(target, sig=sig) else FAILED
     deadline = time.time() + 2
     while time.time() < deadline:
         try:
             os.killpg(pgid, 0)
         except ProcessLookupError:
-            return True
+            return KILLED
         time.sleep(0.1)
     try:
         os.killpg(pgid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    return True
+    return KILLED
+
+
+def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> str:
+    """Kill a project's work.sh process tree after identity verification.
+
+    Returns (C15 three-state):
+        KILLED:      a matching process (tree/group) was terminated
+        NOT_RUNNING: no matching process exists — safe to delete/rerun
+        FAILED:      a process may be running but could not be verified
+                     or killed — callers must abort and ask for a human
+    """
+    if not worksh:
+        print("worksh 路径为空，无法验证进程身份，拒绝 kill")
+        return FAILED
+    target = resolve_worksh_pid(pid, worksh)
+    if not target:
+        return NOT_RUNNING
+    return _kill_verified(target, lambda cmd, proc: cmdline_matches_worksh(cmd, worksh, proc), sig)
+
+
+def kill_autoconf_worker(proid: str, sig=signal.SIGTERM) -> str:
+    """C20: terminate a live autoconf worker (delete/rerun must not leave
+    it writing into a removed/reset project). Same three-state semantics."""
+    target = 0
+    for proc in psutil.process_iter(['pid', 'cmdline']):
+        try:
+            cmdline = proc.info.get('cmdline') or []
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        if cmdline_matches_autoconf(cmdline, proid):
+            target = proc.info['pid']
+            break
+    if not target:
+        return NOT_RUNNING
+    return _kill_verified(target, lambda cmd, proc: cmdline_matches_autoconf(cmd, proid), sig)
+
 
 
 def kill_process_tree(pid, sig=signal.SIGTERM):

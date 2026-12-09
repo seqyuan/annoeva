@@ -9,6 +9,9 @@ def _disable_webhook(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "annoeva.notify.CONF_PATH", str(tmp_path / "absent_annoeva.yaml")
     )
+    monkeypatch.setattr(
+        "annoeva.notify.NOTIFY_DEDUP_PATH", str(tmp_path / "notify_dedup.json")
+    )
 
 
 @pytest.fixture(autouse=True)

@@ -16,9 +16,11 @@ from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime, timedelta
 import psutil
-from annoeva._utils import kill_worksh_tree, decorate_shell, _get_yaml_data
+from annoeva._utils import (kill_worksh_tree, decorate_shell, _get_yaml_data,
+                            resolve_worksh_pid, kill_autoconf_worker,
+                            KILLED, NOT_RUNNING, FAILED)
 from annoeva.config.conf import run_kill_hook
-from annoeva.notify import notify_error, notify_text
+from annoeva.notify import notify_error, notify_text, notify_text_dedup, _read_log_tail
 from annoeva.paths import (DB_PATH, LOCK_PATH, CONF_PATH, HEARTBEAT_PATH,
                            ALERT_STATE_PATH, LOCKS_DIR, ARCHIVE_DIR,
                            warn_if_network_fs)
@@ -33,8 +35,10 @@ def _write_heartbeat(proid: str, phase: str) -> None:
     heartbeat pointing at the exact project/phase where it is stuck)."""
     try:
         os.makedirs(os.path.dirname(HEARTBEAT_PATH), exist_ok=True)
-        with open(HEARTBEAT_PATH, 'w') as f:
+        tmp = HEARTBEAT_PATH + '.tmp'
+        with open(tmp, 'w') as f:
             json.dump({'ts': time.time(), 'proid': proid, 'phase': phase}, f)
+        os.replace(tmp, HEARTBEAT_PATH)  # C11: atomic — no half-written JSON
     except OSError:
         pass
 
@@ -123,6 +127,10 @@ def update_projects_status() -> None:
             WHERE pstat IN ('run', '-')
         '''
         projects = read_sql(query, con=tbj.conn)
+        # C11: pass-boundary heartbeats — a healthy empty scan also beats,
+        # and pass_end carries duration/count as a performance datapoint.
+        pass_t0 = time.time()
+        _write_heartbeat('', 'pass_start')
         
         for i, row in projects.iterrows():
             try:
@@ -143,6 +151,18 @@ def update_projects_status() -> None:
             except Exception as e:
                 print(f"Error processing project {row['proid']}: {str(e)}")
                 continue
+        _write_heartbeat('', 'pass_end')
+        try:
+            with open(HEARTBEAT_PATH) as f:
+                hb = json.load(f)
+            hb.update({'projects': int(projects.shape[0]),
+                       'seconds': round(time.time() - pass_t0, 1)})
+            tmp = HEARTBEAT_PATH + '.tmp'
+            with open(tmp, 'w') as f:
+                json.dump(hb, f)
+            os.replace(tmp, HEARTBEAT_PATH)
+        except (OSError, ValueError):
+            pass
                 
     except sqlite3.Error as e:
         print(f"Database error: {e}")
@@ -158,10 +178,16 @@ def _check_cronnode() -> bool:
         if os.path.isfile(CONF_PATH):
             conf = _get_yaml_data(CONF_PATH) or {}
             node = conf.get('cronnode')
-            if node and str(node) != socket.gethostname():
-                print(f"cronnode 为 {node}，本机为 {socket.gethostname()}；"
-                      f"拒绝在本节点执行 cron（人工 stat/rerun/delete 不受限）")
-                return False
+            if node:
+                # C10: normalize short-name vs FQDN and case
+                configured = str(node).split('.')[0].casefold()
+                local = socket.gethostname().split('.')[0].casefold()
+                if configured != local:
+                    msg = (f"cronnode 为 {node}，本机为 {socket.gethostname()}；"
+                           f"拒绝在本节点执行 cron（人工 stat/rerun/delete 不受限）")
+                    print(msg)
+                    notify_text_dedup(f"[annoeva cronnode 不匹配] {msg}", 'cronnode', 3600)
+                    return False
     except Exception:
         pass
     return True
@@ -316,19 +342,22 @@ def rerun(projectid: str, all: bool) -> None:
         worksh = project.worksh or f'{project.workdir}/Analysis/work.sh'
 
         if project.pstat == 'run':
-            # B8: scheduler-side hook first (e.g. qdel), then identity-checked
-            # local kill; hook failure warns but does not block the local kill.
-            run_kill_hook(project.ptype, project.proid, project.workdir, project.pid)
-            killed = kill_worksh_tree(project.pid, worksh)
-            if not killed:
-                try:
-                    still_there = psutil.pid_exists(int(project.pid))
-                except (TypeError, ValueError):
-                    still_there = False
-                if still_there:
-                    print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
-                          f"（请人工排查 pid {project.pid}）")
-                    return
+            # C5: only an identity-VERIFIED pid goes to the scheduler hook
+            # (a reused pid could make qdel delete someone else's job).
+            verified = resolve_worksh_pid(project.pid, worksh)
+            if verified:
+                run_kill_hook(project.ptype, project.proid, project.workdir, verified)
+            result = kill_worksh_tree(project.pid, worksh)
+            if result == FAILED:
+                print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
+                      f"（请人工排查 pid {project.pid}）")
+                return
+        # C20: a live autoconf worker must not keep writing into a reset
+        # project directory.
+        if project.autoconf == 'running':
+            if kill_autoconf_worker(projectid) == FAILED:
+                print(f"无法终止项目 {projectid} 的 autoconf worker，rerun 中止")
+                return
 
         # Remove stale artifacts from the previous run.
         for suffix in ('.sign', '.o', '.e'):
@@ -451,10 +480,10 @@ def _execute_run(projectid: str, worksh: str) -> None:
     if os.path.isfile(worksh):
         decorate_shell(worksh)
 
-    # Execute the work script (B7: argv list, no shell string — spaced
-    # paths safe, and the script path is an exact cmdline token for B6)
+    # Execute the work script (C16: bash — generated headers are #!/bin/bash
+    # and pipeline templates commonly use bash syntax; dash would crash)
     with open(f'{worksh}.o', "w") as stdo, open(f'{worksh}.e', "w") as stde:
-        proc = subprocess.Popen(['/bin/sh', worksh], stdout=stdo, stderr=stde)
+        proc = subprocess.Popen(['/bin/bash', worksh], stdout=stdo, stderr=stde)
         proc.communicate()
     
     # Determine execution status
@@ -531,6 +560,21 @@ def doctor() -> None:
             tbj.close_db()
 
 
+def _warn_stale_scan() -> None:
+    """C11 (cheap dead-man's switch): stat is what the on-call engineer
+    looks at daily — surface a stale/absent scan heartbeat right there."""
+    try:
+        with open(HEARTBEAT_PATH) as f:
+            hb = json.load(f)
+        age = time.time() - float(hb.get('ts', 0))
+        if age > 3 * 18 * 60:
+            print(f"\033[31m警告: cron 已 {int(age // 60)} 分钟未成功扫描"
+                  f"（最后: {hb.get('proid') or '-'}/{hb.get('phase')}），"
+                  f"请检查 crontab/cronnode/持锁进程\033[0m")
+    except (OSError, ValueError):
+        print("\033[31m警告: 无扫描心跳记录，cron 可能从未运行（annoeva conf 注册）\033[0m")
+
+
 def stat(projectid: Optional[str], all: bool) -> None:
     """Display project status information.
     
@@ -547,6 +591,7 @@ def stat(projectid: Optional[str], all: bool) -> None:
     LIGHT_BLUE = '\033[38;5;117m'
     RESET = '\033[0m'
     tbj = None
+    _warn_stale_scan()
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         
@@ -562,8 +607,21 @@ def stat(projectid: Optional[str], all: bool) -> None:
             
             status = df.iloc[0].to_dict()
             worksh = status['worksh'] or f"{status['workdir']}/Analysis/work.sh"
-            status_str = f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\npid: {status['pid']}\nwork.sh stderr: {worksh}.e"
+            # C22: worker-ization made autoconf='running' a common stuck
+            # state — show it, its worker pid, and the relevant log tail.
+            status_str = (
+                f"{status['proid']} {status['ptype']}\n{status['workdir']}/Analysis\n"
+                f"pstat: {status['pstat']}  autoconf: {status['autoconf']}  run_num: {status['run_num']}\n"
+                f"pid: {status['pid']}  conf_pid: {status.get('conf_pid')}\n"
+                f"work.sh stderr: {worksh}.e")
             print(status_str)
+            if status['pstat'] == 'err':
+                print(f"--- {worksh}.e 末尾 ---")
+                print(_read_log_tail(f'{worksh}.e'))
+            elif status['autoconf'] == 'err':
+                log = status.get('conf_stde') or f"{status['workdir']}/Analysis/autoconf.sh.e"
+                print(f"--- {log} 末尾 ---")
+                print(_read_log_tail(log))
         else:
             df = read_sql("SELECT * FROM projects", con=tbj.conn)
             

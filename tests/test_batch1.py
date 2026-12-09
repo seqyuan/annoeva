@@ -11,7 +11,8 @@ import pytest
 
 from annoeva.db import update_db
 from annoeva.db.database import SQLiteDB
-from annoeva._utils import kill_worksh_tree, cmdline_matches_worksh
+from annoeva._utils import (kill_worksh_tree, cmdline_matches_worksh,
+                              KILLED, NOT_RUNNING, FAILED)
 from test_project import DummyDB, make_project
 
 
@@ -140,7 +141,7 @@ def test_impostor_argv_with_log_path_is_not_matched(tmp_path):
         p = object.__new__(Project)
         assert p._process_matches_worksh(imp.pid, str(worksh)) is False
         assert p._find_running_worksh_pid(str(worksh)) != imp.pid
-        assert kill_worksh_tree(imp.pid, str(worksh)) is False
+        assert kill_worksh_tree(imp.pid, str(worksh)) == NOT_RUNNING
         assert psutil.pid_exists(imp.pid) and psutil.Process(imp.pid).is_running()
     finally:
         imp.kill()
@@ -156,7 +157,7 @@ def test_real_runner_is_matched_and_killed(tmp_path):
         from annoeva.db.project import Project
         p = object.__new__(Project)
         assert p._process_matches_worksh(proc.pid, str(worksh)) is True
-        assert kill_worksh_tree(proc.pid, str(worksh)) is True
+        assert kill_worksh_tree(proc.pid, str(worksh)) == KILLED
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -240,8 +241,8 @@ def test_heartbeat_written_per_phase(monkeypatch, tmp_path):
 
     with open(update_db.HEARTBEAT_PATH) as f:
         hb = json.load(f)
-    assert hb["proid"] == "P1"
-    assert hb["phase"] == "stat"  # last phase started
+    assert hb["phase"] == "pass_end"  # C11: pass boundary beats last
+    assert hb["projects"] == 1
     assert time.time() - hb["ts"] < 60
 
 
@@ -275,7 +276,9 @@ def test_fresh_heartbeat_does_not_alert(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_check_dirstat_reports_missing_dirs(tmp_path, capsys):
+def test_check_dirstat_reports_missing_dirs(tmp_path, capsys, monkeypatch):
+    import sys
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     project = make_project(tmp_path)
     project.dirstat = "N"
     db = DummyDB()

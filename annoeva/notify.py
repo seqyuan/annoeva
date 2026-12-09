@@ -17,16 +17,19 @@ Design constraints:
 import json
 import os
 import socket
+import time
 import urllib.request
 from pathlib import Path
 from typing import Optional
 
 from annoeva._utils import _get_yaml_data
 
-from annoeva.paths import CONF_PATH
+from annoeva.paths import CONF_PATH, NOTIFY_DEDUP_PATH
 WEBHOOK_TIMEOUT_SECONDS = 5
 LOG_TAIL_LINES = 5
 LOG_TAIL_LINE_MAX_CHARS = 200
+LOG_TAIL_READ_BYTES = 16384  # C4: never read a GB-sized stderr into memory
+ERROR_DEDUP_SECONDS = 86400  # C3: per (proid, stage) error alert dedup
 
 
 def get_webhook_url(confpath: Optional[str] = None) -> Optional[str]:
@@ -49,12 +52,19 @@ def get_webhook_url(confpath: Optional[str] = None) -> Optional[str]:
 
 
 def _read_log_tail(log_path: str) -> str:
-    """Last LOG_TAIL_LINES lines of a log file, each line truncated."""
+    """Last LOG_TAIL_LINES lines, reading at most the final 16KB (C4).
+
+    A GB-sized pipeline stderr must not OOM the wrapper or the cron scan.
+    """
     try:
-        with open(log_path, encoding='utf-8', errors='replace') as f:
-            lines = f.read().splitlines()
+        with open(log_path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - LOG_TAIL_READ_BYTES))
+            data = f.read()
     except OSError:
         return '(日志不可读)'
+    lines = data.decode('utf-8', errors='replace').splitlines()
     tail = lines[-LOG_TAIL_LINES:]
     return '\n'.join(line[:LOG_TAIL_LINE_MAX_CHARS] for line in tail) or '(日志为空)'
 
@@ -93,6 +103,40 @@ def notify_text(text: str) -> bool:
         return False
 
 
+def _dedup_allow(key: str, window_seconds: int) -> bool:
+    """Shared dedup store: True at most once per key per window.
+
+    Best-effort; any storage failure degrades to allowing the alert
+    (losing an alert is worse than a duplicate).
+    """
+    state = {}
+    try:
+        with open(NOTIFY_DEDUP_PATH) as f:
+            state = json.load(f) or {}
+    except (OSError, ValueError):
+        pass
+    now = time.time()
+    if now - float(state.get(key, 0)) < window_seconds:
+        return False
+    state[key] = now
+    try:
+        os.makedirs(os.path.dirname(NOTIFY_DEDUP_PATH), exist_ok=True)
+        tmp = NOTIFY_DEDUP_PATH + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(state, f)
+        os.replace(tmp, NOTIFY_DEDUP_PATH)
+    except OSError:
+        pass
+    return True
+
+
+def notify_text_dedup(text: str, key: str, window_seconds: int) -> bool:
+    """notify_text with per-key dedup (C10 cronnode refusal etc.)."""
+    if not _dedup_allow(key, window_seconds):
+        return False
+    return notify_text(text)
+
+
 def notify_error(proid: str, ptype: str, workdir: str, stage: str,
                  log_path: str) -> bool:
     """Push an error notification if a webhook URL is configured.
@@ -117,4 +161,8 @@ def notify_error(proid: str, ptype: str, workdir: str, stage: str,
         f"--- stderr 末尾 ---\n"
         f"{_read_log_tail(log_path)}"
     )
+    # C3: a worker crash-loop re-transitions running->err every pass;
+    # dedup per (proid, stage) for 24h so alerts inform, not flood.
+    if not _dedup_allow(f'{proid}:{stage}', ERROR_DEDUP_SECONDS):
+        return False
     return notify_text(text)

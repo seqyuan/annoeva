@@ -552,8 +552,9 @@ def test_kill_worksh_tree_refuses_unrelated_pid():
 
     # Current pytest process cmdline does not contain this worksh path;
     # the helper must refuse to kill it and find no matching process.
-    assert kill_worksh_tree(os.getpid(), "/nonexistent/annoeva/work.sh") is False
-    assert kill_worksh_tree(0, "") is False
+    from annoeva._utils import NOT_RUNNING, FAILED
+    assert kill_worksh_tree(os.getpid(), "/nonexistent/annoeva/work.sh") == NOT_RUNNING
+    assert kill_worksh_tree(0, "") == FAILED
 
 
 def test_update_tb_value_sql_handles_quotes_and_none(tmp_path):

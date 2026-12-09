@@ -1,9 +1,10 @@
 from dataclasses import dataclass
-from pandas import Series
+from pandas import Series, isna
 import glob
 import os
 import shlex
 import subprocess
+import sys
 import datetime
 import time
 import psutil
@@ -70,16 +71,18 @@ class Project:
         Returns:
             Project: A new project instance
         """
+        worksh_val = series['worksh']
+        workdir_val = series['workdir']
         return cls(
             user=series['user'],
             proid=series['proid'],
             ptype=series['ptype'],
-            workdir=series['workdir'],
+            workdir='' if isna(workdir_val) else workdir_val,
             dirstat=series['dirstat'],
             info=series['info'],
             data=series['data'],
             autoconf=series['autoconf'],
-            worksh=series['worksh'],
+            worksh='' if isna(worksh_val) else worksh_val,
             pid=series['pid'],
             p_args=series['p_args'],
             stime=series['stime'],
@@ -108,8 +111,10 @@ class Project:
         else:
             # B14: make 'stuck at -' diagnosable (note: Linux is
             # case-sensitive, the directory must be lowercase 'info').
-            print(f"{self.proid} dirstat=N, 缺少子目录: "
-                  + ', '.join(f'{self.workdir}/{d}' for d in missing))
+            # C21: interactive only — no cron mail every 18 minutes.
+            if sys.stdout.isatty():
+                print(f"{self.proid} dirstat=N, 缺少子目录: "
+                      + ', '.join(f'{self.workdir}/{d}' for d in missing))
 
     def check_info(self, sqldb: SQLiteDB, infofile: str = 'info/info.xlsx') -> None:
         """Check and update info file status.
@@ -120,7 +125,10 @@ class Project:
         """
         if self.info == 'Y':
             return
-        if os.path.isfile(f'{self.workdir}/{infofile}'):
+        path = f'{self.workdir}/{infofile}'
+        # C18: a 0-byte file is an upload in progress, not a usable table.
+        # (Partial >0-byte uploads self-heal via the err-retry semantics.)
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
             self.info = 'Y'
             sqldb.update_tb_value_sql(self.proid, 'info', 'Y')
             sqldb.conn.commit()
@@ -197,6 +205,18 @@ class Project:
         # Preserve the previous attempt's logs before generate_shell
         # wipes autoconf.sh.* and this attempt overwrites .o/.e.
         self._rotate_autoconf_logs(f'{self.workdir}/{analysis_dir}')
+        # C1: never regenerate work.sh while it is executing (a manual
+        # `sh work.sh` does not claim pstat). The atomic replace protects
+        # the running interpreter, but the autoconf PROGRAM may write
+        # work.sh in place — refuse instead.
+        worksh = f'{self.workdir}/{analysis_dir}/work.sh'
+        if self._find_running_worksh_pid(worksh):
+            with open(conf_stdout, 'w'):
+                pass
+            with open(conf_stderr, 'w') as f:
+                f.write('work.sh 正在执行，拒绝重新生成配置；请等待完成或先 rerun 终止\n')
+            self._finalize_autoconf(sqldb, 'err', conf_stderr, retry)
+            return
         aufoconf_programe = get_config_autoconf(self.ptype)
         if aufoconf_programe is None:
             with open(conf_stdout, 'w'):
@@ -211,7 +231,6 @@ class Project:
         # fails the whole && chain -> no sign -> 'err', never a raw launch.
         # B7: shlex keeps composite commands working AND quotes spaces.
         annoeva_argv = get_annoeva_argv()
-        worksh = f'{self.workdir}/{analysis_dir}/work.sh'
         prog_argv = shlex.split(str(aufoconf_programe))
         content = (shlex.join([*prog_argv, '-in', f'{self.workdir}/{analysis_dir}', '-t', self.ptype])
                    + ' && ' + shlex.join([*annoeva_argv, 'decosh', worksh]))
@@ -228,7 +247,7 @@ class Project:
         timeout_seconds = get_autoconf_timeout(AUTOCONF_TIMEOUT_SECONDS)
         timed_out = False
         with open(conf_stdout, "w") as stdo, open(conf_stderr, "w") as stde:
-            tss = subprocess.Popen(['sh', shell], stdout=stdo, stderr=stde)
+            tss = subprocess.Popen(['/bin/bash', shell], stdout=stdo, stderr=stde)
             try:
                 tss.communicate(timeout=timeout_seconds)
             except subprocess.TimeoutExpired:
@@ -244,8 +263,8 @@ class Project:
         # wipes stale autoconf.sh.* each attempt, so a present sign
         # always belongs to this attempt.
         if not timed_out and os.path.isfile(f'{shell}.sign'):
-            if self.run_num == 0:
-                decorate_shell(worksh)  # idempotent backstop; decosh did it
+            # C24: the run_num==0 decorate backstop is removed — decosh in
+            # the chain and run()'s idempotent self-heal are sufficient.
             value = 'Y'
         else:
             value = 'err'

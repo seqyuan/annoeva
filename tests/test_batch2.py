@@ -218,6 +218,7 @@ class _CrontabFixture:
 
     def __init__(self, monkeypatch, initial):
         self.written = None
+        self.returncode = 0
         fixture = self
 
         class FakePopen:
@@ -227,21 +228,12 @@ class _CrontabFixture:
             def communicate(self):
                 return (initial.encode("utf-8"), b"")
 
-        class FakePipe:
-            def __init__(self):
-                self.buf = []
-
-            def write(self, s):
-                self.buf.append(s)
-
-            def flush(self):
-                pass
-
-            def close(self):
-                fixture.written = "".join(self.buf)
+        def fake_run(argv, input=None, capture_output=None, **kw):
+            fixture.written = input.decode("utf-8")
+            return SimpleNamespace(returncode=fixture.returncode, stderr=b"mock denied")
 
         monkeypatch.setattr(conf_mod.subprocess, "Popen", FakePopen)
-        monkeypatch.setattr(conf_mod.os, "popen", lambda *a, **k: FakePipe())
+        monkeypatch.setattr(conf_mod.subprocess, "run", fake_run)
 
 
 def _cronlist(tmp_path):
@@ -262,12 +254,13 @@ def test_add_cron_migrates_legacy_lines_in_place(monkeypatch, tmp_path):
     assert fx.written.count("# annoeva:cron:1") == 1
     assert fx.written.count("# annoeva:cron:2") == 1
     assert "MAILTO=ops@example.com" in fx.written  # unrelated lines preserved
+    assert "7 3 1 * *" in fx.written  # C2: cleanup never collides with */18
 
 
 def test_add_cron_idempotent_with_markers(monkeypatch, tmp_path):
     current = (
         "*/18 * * * * /usr/local/bin/annoeva cron -m 1   # annoeva:cron:1\n"
-        "0 0 1 * * /usr/local/bin/annoeva cron -m 2   # annoeva:cron:2\n"
+        "7 3 1 * * /usr/local/bin/annoeva cron -m 2   # annoeva:cron:2\n"
     )
     fx = _CrontabFixture(monkeypatch, current)
     _cronlist(tmp_path).add_cron()

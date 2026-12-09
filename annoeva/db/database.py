@@ -1,7 +1,8 @@
 import os
 import sqlite3
 from dataclasses import dataclass, field
-from annoeva._utils import kill_worksh_tree
+from annoeva._utils import (kill_worksh_tree, resolve_worksh_pid,
+                            kill_autoconf_worker, FAILED)
 from pandas import read_sql, DataFrame
 
 VALID_COLUMNS = ['id', 'user', 'proid', 'ptype', 'workdir', 'dirstat',
@@ -93,7 +94,18 @@ class SQLiteDB:
             self.cur.execute("PRAGMA table_info(projects)")
             cols = {r[1] for r in self.cur.fetchall()}
             if 'conf_pid' not in cols:
-                self.cur.execute("ALTER TABLE projects ADD COLUMN conf_pid integer")
+                try:
+                    self.cur.execute("ALTER TABLE projects ADD COLUMN conf_pid integer")
+                except sqlite3.OperationalError:
+                    pass  # C23: concurrent first-open raced us; column exists
+            # C19: UNIQUE index backstops the check-then-insert race for
+            # identical workdirs (legacy duplicates may block creation —
+            # the runtime check still guards those).
+            try:
+                self.cur.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_workdir ON projects(workdir)")
+            except sqlite3.Error:
+                pass
             self.conn.commit()
         except sqlite3.Error as e:
             print(f"创建数据库表失败: {str(e)}")
@@ -188,26 +200,6 @@ class SQLiteDB:
         self.conn.commit()
         return changed
 
-    def query_record(self, key: str, value: str) -> DataFrame:
-        """Query project records matching the given key-value pair.
-        
-        Args:
-            key (str): Column name to query
-            value (str): Value to match
-            
-        Returns:
-            DataFrame: Pandas DataFrame containing matching records
-            
-        Raises:
-            ValueError: If key is not a valid column name
-        """
-        if key not in VALID_COLUMNS:
-            raise ValueError(f"Invalid column name: {key}")
-            
-        query = "SELECT * FROM projects WHERE ? = ?"
-        df = read_sql(query, con=self.conn, params=(key, value))
-        return df
-    
     def delete_project(self, projectid: str) -> None:
         """Delete a project record and stop any running processes.
         
@@ -234,18 +226,20 @@ class SQLiteDB:
                 worksh = df.loc[0, "worksh"] or f"{df.loc[0, 'workdir']}/Analysis/work.sh"
                 # lazy import: conf imports this module (avoid cycle)
                 from annoeva.config.conf import run_kill_hook
-                run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"], pid)
-                killed = kill_worksh_tree(pid, worksh)
-                if not killed:
-                    import psutil
-                    try:
-                        still_there = psutil.pid_exists(int(pid))
-                    except (TypeError, ValueError):
-                        still_there = False
-                    if still_there:
-                        print(f"无法终止项目 {projectid} 的运行进程，删除中止"
-                              f"（请人工排查 pid {pid}）")
-                        return
+                # C5: only a verified pid goes to the scheduler hook
+                verified = resolve_worksh_pid(pid, worksh)
+                if verified:
+                    run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"], verified)
+                result = kill_worksh_tree(pid, worksh)
+                if result == FAILED:
+                    print(f"无法终止项目 {projectid} 的运行进程，删除中止"
+                          f"（请人工排查 pid {pid}）")
+                    return
+            # C20: stop a live autoconf worker before removing the row
+            if df.loc[0, "autoconf"] == 'running':
+                if kill_autoconf_worker(projectid) == FAILED:
+                    print(f"无法终止项目 {projectid} 的 autoconf worker，删除中止")
+                    return
 
             self.cur.execute("DELETE FROM projects WHERE proid = ?", (projectid,))
             self.conn.commit()

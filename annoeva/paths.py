@@ -20,6 +20,7 @@ ARCHIVE_DIR = os.path.join(ANNOEVA_HOME, 'archive')
 LOCKS_DIR = os.path.join(ANNOEVA_HOME, 'locks')
 HEARTBEAT_PATH = os.path.join(ANNOEVA_HOME, 'last_scan.json')
 ALERT_STATE_PATH = os.path.join(ANNOEVA_HOME, 'last_alert.json')
+NOTIFY_DEDUP_PATH = os.path.join(ANNOEVA_HOME, 'notify_dedup.json')
 
 NETWORK_FS = {'nfs', 'nfs4', 'cifs', 'smbfs', 'lustre', 'glusterfs', 'ceph'}
 
@@ -43,7 +44,11 @@ def fs_type(path):
 
 
 def warn_if_network_fs() -> None:
-    """B5: loud warning when ANNOEVA_HOME sits on a network filesystem."""
+    """B5: loud warning when ANNOEVA_HOME sits on a network filesystem.
+    C21: interactive only — cron gets the webhook/heartbeat channels."""
+    import sys
+    if not sys.stdout.isatty():
+        return
     t = fs_type(ANNOEVA_HOME)
     if t in NETWORK_FS:
         print(f"警告: ANNOEVA_HOME ({ANNOEVA_HOME}) 位于网络文件系统 ({t})，"
