@@ -226,10 +226,10 @@ class SQLiteDB:
                 worksh = df.loc[0, "worksh"] or f"{df.loc[0, 'workdir']}/Analysis/work.sh"
                 # lazy import: conf imports this module (avoid cycle)
                 from annoeva.config.conf import run_kill_hook
-                # C5: only a verified pid goes to the scheduler hook
+                # D6: hook contract is (proid, workdir); pid is a hint.
+                # Call unconditionally — SGE orphans outlive local procs.
                 verified = resolve_worksh_pid(pid, worksh)
-                if verified:
-                    run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"], verified)
+                run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"], verified or 0)
                 result = kill_worksh_tree(pid, worksh)
                 if result == FAILED:
                     print(f"无法终止项目 {projectid} 的运行进程，删除中止"

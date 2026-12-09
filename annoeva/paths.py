@@ -22,6 +22,10 @@ HEARTBEAT_PATH = os.path.join(ANNOEVA_HOME, 'last_scan.json')
 ALERT_STATE_PATH = os.path.join(ANNOEVA_HOME, 'last_alert.json')
 NOTIFY_DEDUP_PATH = os.path.join(ANNOEVA_HOME, 'notify_dedup.json')
 
+# D3: single source for the scan period — the crontab schedule, the stall
+# threshold and the stat warning must all derive from the same number.
+SCAN_INTERVAL_SECONDS = 18 * 60
+
 NETWORK_FS = {'nfs', 'nfs4', 'cifs', 'smbfs', 'lustre', 'glusterfs', 'ceph'}
 
 

@@ -222,6 +222,8 @@ class _CrontabFixture:
         fixture = self
 
         class FakePopen:
+            returncode = 0
+
             def __init__(self, *a, **k):
                 pass
 

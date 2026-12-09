@@ -103,22 +103,15 @@ def notify_text(text: str) -> bool:
         return False
 
 
-def _dedup_allow(key: str, window_seconds: int) -> bool:
-    """Shared dedup store: True at most once per key per window.
-
-    Best-effort; any storage failure degrades to allowing the alert
-    (losing an alert is worse than a duplicate).
-    """
-    state = {}
+def _dedup_load() -> dict:
     try:
         with open(NOTIFY_DEDUP_PATH) as f:
-            state = json.load(f) or {}
+            return json.load(f) or {}
     except (OSError, ValueError):
-        pass
-    now = time.time()
-    if now - float(state.get(key, 0)) < window_seconds:
-        return False
-    state[key] = now
+        return {}
+
+
+def _dedup_save(state: dict) -> None:
     try:
         os.makedirs(os.path.dirname(NOTIFY_DEDUP_PATH), exist_ok=True)
         tmp = NOTIFY_DEDUP_PATH + '.tmp'
@@ -127,14 +120,38 @@ def _dedup_allow(key: str, window_seconds: int) -> bool:
         os.replace(tmp, NOTIFY_DEDUP_PATH)
     except OSError:
         pass
-    return True
+
+
+def _dedup_hit(key: str, window_seconds: int) -> bool:
+    """Read-only check: was this key alerted within the window?"""
+    return time.time() - float(_dedup_load().get(key, 0)) < window_seconds
+
+
+def _dedup_record(key: str) -> None:
+    """D1: record ONLY after a successful send — a failed webhook must
+    not consume the quota and silence the next 24h."""
+    state = _dedup_load()
+    state[key] = time.time()
+    _dedup_save(state)
+
+
+def dedup_clear(key: str) -> None:
+    """D1: a state transition (rerun / done / autoconf Y) starts a NEW
+    attempt — its failure deserves a fresh alert, not the old window."""
+    state = _dedup_load()
+    if key in state:
+        del state[key]
+        _dedup_save(state)
 
 
 def notify_text_dedup(text: str, key: str, window_seconds: int) -> bool:
-    """notify_text with per-key dedup (C10 cronnode refusal etc.)."""
-    if not _dedup_allow(key, window_seconds):
+    """notify_text with per-key dedup; quota consumed only on success."""
+    if _dedup_hit(key, window_seconds):
         return False
-    return notify_text(text)
+    if notify_text(text):
+        _dedup_record(key)
+        return True
+    return False
 
 
 def notify_error(proid: str, ptype: str, workdir: str, stage: str,
@@ -152,6 +169,12 @@ def notify_error(proid: str, ptype: str, workdir: str, stage: str,
         bool: True if a notification was sent successfully, False otherwise
         (skipped, misconfigured, or send failure — never raises).
     """
+    # D1: dedup check BEFORE building the text (no wasted 16KB read on a
+    # hit); quota recorded only after a successful send. Semantics: one
+    # alert per ERR EPISODE — rerun/done/Y clear the key (see dedup_clear).
+    key = f'{proid}:{stage}'
+    if _dedup_hit(key, ERROR_DEDUP_SECONDS):
+        return False
     text = (
         f"[annoeva 报错] host: {socket.gethostname()}\n"
         f"项目: {proid} ({ptype})\n"
@@ -161,8 +184,7 @@ def notify_error(proid: str, ptype: str, workdir: str, stage: str,
         f"--- stderr 末尾 ---\n"
         f"{_read_log_tail(log_path)}"
     )
-    # C3: a worker crash-loop re-transitions running->err every pass;
-    # dedup per (proid, stage) for 24h so alerts inform, not flood.
-    if not _dedup_allow(f'{proid}:{stage}', ERROR_DEDUP_SECONDS):
-        return False
-    return notify_text(text)
+    if notify_text(text):
+        _dedup_record(key)
+        return True
+    return False

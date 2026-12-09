@@ -13,7 +13,7 @@ from annoeva._utils import (generate_shell, decorate_shell, kill_process_tree,
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf, get_autoconf_timeout
 from annoeva._utils import get_annoeva_argv
-from annoeva.notify import notify_error
+from annoeva.notify import notify_error, dedup_clear
 
 
 WORK_STAT_FINALIZE_GRACE_SECONDS = 5
@@ -128,7 +128,13 @@ class Project:
         path = f'{self.workdir}/{infofile}'
         # C18: a 0-byte file is an upload in progress, not a usable table.
         # (Partial >0-byte uploads self-heal via the err-retry semantics.)
-        if os.path.isfile(path) and os.path.getsize(path) > 0:
+        # D7: isfile/getsize race against rm+re-upload must not skip the
+        # project's remaining phases for a whole cycle.
+        try:
+            usable = os.path.isfile(path) and os.path.getsize(path) > 0
+        except OSError:
+            usable = False
+        if usable:
             self.info = 'Y'
             sqldb.update_tb_value_sql(self.proid, 'info', 'Y')
             sqldb.conn.commit()
@@ -202,21 +208,21 @@ class Project:
         conf_stdout = f'{shell}.o'
         conf_stderr = f'{shell}.e'
 
+        # D4: the running-check comes BEFORE log rotation and BEFORE any
+        # log write — a refused attempt does nothing, so it must not
+        # consume a history slot nor overwrite the root-cause .e.
+        worksh = f'{self.workdir}/{analysis_dir}/work.sh'
+        if self._find_running_worksh_pid(worksh):
+            print(f'{self.proid}: work.sh 正在执行，拒绝重新生成配置（本次尝试不产生日志）')
+            if sqldb.finalize_autoconf_sql(self.proid, 'err', os.getpid()):
+                self.autoconf = 'err'
+                if not retry:
+                    notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
+            return
+
         # Preserve the previous attempt's logs before generate_shell
         # wipes autoconf.sh.* and this attempt overwrites .o/.e.
         self._rotate_autoconf_logs(f'{self.workdir}/{analysis_dir}')
-        # C1: never regenerate work.sh while it is executing (a manual
-        # `sh work.sh` does not claim pstat). The atomic replace protects
-        # the running interpreter, but the autoconf PROGRAM may write
-        # work.sh in place — refuse instead.
-        worksh = f'{self.workdir}/{analysis_dir}/work.sh'
-        if self._find_running_worksh_pid(worksh):
-            with open(conf_stdout, 'w'):
-                pass
-            with open(conf_stderr, 'w') as f:
-                f.write('work.sh 正在执行，拒绝重新生成配置；请等待完成或先 rerun 终止\n')
-            self._finalize_autoconf(sqldb, 'err', conf_stderr, retry)
-            return
         aufoconf_programe = get_config_autoconf(self.ptype)
         if aufoconf_programe is None:
             with open(conf_stdout, 'w'):
@@ -278,7 +284,9 @@ class Project:
         sqldb.conn.commit()
         if finalized:
             self.autoconf = value
-            if value == 'err' and not retry:
+            if value == 'Y':
+                dedup_clear(f'{self.proid}:autoconf')  # D1: next err is new
+            elif not retry:
                 notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
 
     def _get_current_autoconf(self, sqldb: SQLiteDB) -> str:

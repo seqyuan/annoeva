@@ -71,6 +71,8 @@ def test_autoconf_run_refuses_while_worksh_executing(monkeypatch, tmp_path):
 
         monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda p: "/bin/true")
         monkeypatch.setattr("annoeva.db.project.generate_shell", fail_generate)
+        # D4: pre-existing root-cause log must survive the refusal
+        (analysis / "autoconf.sh.e").write_text("ROOT CAUSE traceback\n", encoding="utf-8")
         db = DummyDB()
         db.state["autoconf"] = "running"
         project = make_project(tmp_path)
@@ -78,7 +80,9 @@ def test_autoconf_run_refuses_while_worksh_executing(monkeypatch, tmp_path):
         project.autoconf_run(db)
         updates = dict((name, value) for _, name, value in db.updates)
         assert updates["autoconf"] == "err"
-        assert "正在执行" in (analysis / "autoconf.sh.e").read_text(encoding="utf-8")
+        assert (analysis / "autoconf.sh.e").read_text(encoding="utf-8") == "ROOT CAUSE traceback\n"
+        import glob as _glob
+        assert _glob.glob(str(analysis / "autoconf_*.e")) == []  # no slot consumed
     finally:
         proc.kill()
         proc.wait()
@@ -156,6 +160,8 @@ def test_crontab_failure_reports_backup(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(conf_mod, "DB_DIR", str(tmp_path))
 
     class FakePopen:
+        returncode = 0
+
         def __init__(self, *a, **k):
             pass
 

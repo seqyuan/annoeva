@@ -20,13 +20,16 @@ from annoeva._utils import (kill_worksh_tree, decorate_shell, _get_yaml_data,
                             resolve_worksh_pid, kill_autoconf_worker,
                             KILLED, NOT_RUNNING, FAILED)
 from annoeva.config.conf import run_kill_hook
-from annoeva.notify import notify_error, notify_text, notify_text_dedup, _read_log_tail
+from annoeva.notify import (notify_error, notify_text, notify_text_dedup,
+                            _read_log_tail, dedup_clear)
 from annoeva.paths import (DB_PATH, LOCK_PATH, CONF_PATH, HEARTBEAT_PATH,
                            ALERT_STATE_PATH, LOCKS_DIR, ARCHIVE_DIR,
-                           warn_if_network_fs)
+                           SCAN_INTERVAL_SECONDS, warn_if_network_fs)
 import pandas as pd
 
-STALL_THRESHOLD_SECONDS = 900  # 心跳年龄超过此值判疑似停摆
+# D3: must exceed the scan period — a heartbeat one period old is normal
+# (previous pass_end), not a stall. 2x gives the race window headroom.
+STALL_THRESHOLD_SECONDS = 2 * SCAN_INTERVAL_SECONDS
 ALERT_DEDUP_SECONDS = 3600  # 停摆告警 1 小时内不重发
 
 
@@ -342,11 +345,12 @@ def rerun(projectid: str, all: bool) -> None:
         worksh = project.worksh or f'{project.workdir}/Analysis/work.sh'
 
         if project.pstat == 'run':
-            # C5: only an identity-VERIFIED pid goes to the scheduler hook
-            # (a reused pid could make qdel delete someone else's job).
+            # D6: the hook's real contract is (proid, workdir) — pid is a
+            # HINT. Call it unconditionally: after a node reboot there is
+            # no local process, but SGE jobs may still be burning hours
+            # (the exact B8 orphan scenario). 0 means 'no local process'.
             verified = resolve_worksh_pid(project.pid, worksh)
-            if verified:
-                run_kill_hook(project.ptype, project.proid, project.workdir, verified)
+            run_kill_hook(project.ptype, project.proid, project.workdir, verified or 0)
             result = kill_worksh_tree(project.pid, worksh)
             if result == FAILED:
                 print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
@@ -391,6 +395,10 @@ def rerun(projectid: str, all: bool) -> None:
             if missing:
                 print(f"{', '.join(missing)} 已不存在，项目将保持 '-' 等待重新上传，就位后自动继续")
         tbj.conn.commit()
+        # D1: rerun is the strongest "this is a NEW attempt" signal —
+        # a fresh failure must alert immediately, not wait out the window.
+        dedup_clear(f'{projectid}:work')
+        dedup_clear(f'{projectid}:autoconf')
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")
         raise
@@ -480,6 +488,14 @@ def _execute_run(projectid: str, worksh: str) -> None:
     if os.path.isfile(worksh):
         decorate_shell(worksh)
 
+    # D11: a stale sign from a previous attempt must never verdict THIS
+    # run (under --force two wrappers may overlap; keep the blast radius
+    # within the documented risk).
+    try:
+        os.remove(f'{worksh}.sign')
+    except FileNotFoundError:
+        pass
+
     # Execute the work script (C16: bash — generated headers are #!/bin/bash
     # and pipeline templates commonly use bash syntax; dash would crash)
     with open(f'{worksh}.o', "w") as stdo, open(f'{worksh}.e', "w") as stde:
@@ -514,6 +530,8 @@ def _execute_run(projectid: str, worksh: str) -> None:
         )
         finalized = tbj.cur.rowcount == 1
         tbj.conn.commit()
+        if finalized and pstat == 'done':
+            dedup_clear(f'{projectid}:work')  # D1: next err is a new episode
         if finalized and pstat == 'err':
             # rowcount==1 means this wrapper performed the run -> err
             # transition; notify exactly once.
@@ -567,7 +585,7 @@ def _warn_stale_scan() -> None:
         with open(HEARTBEAT_PATH) as f:
             hb = json.load(f)
         age = time.time() - float(hb.get('ts', 0))
-        if age > 3 * 18 * 60:
+        if age > 3 * SCAN_INTERVAL_SECONDS:
             print(f"\033[31m警告: cron 已 {int(age // 60)} 分钟未成功扫描"
                   f"（最后: {hb.get('proid') or '-'}/{hb.get('phase')}），"
                   f"请检查 crontab/cronnode/持锁进程\033[0m")

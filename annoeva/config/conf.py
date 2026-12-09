@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 from annoeva.db.database import SQLiteDB
-from annoeva.paths import DB_PATH, DB_DIR, CONF_PATH
+from annoeva.paths import DB_PATH, DB_DIR, CONF_PATH, SCAN_INTERVAL_SECONDS
 
 def personal_config():
     """Initialize personal configuration for annoeva.
@@ -88,8 +88,15 @@ class cronlist(object):
         if not self.program:
             sys.stderr.write("未提供 annoeva 可执行入口，拒绝修改 crontab\n")
             return
-        p = subprocess.Popen('crontab -l', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.Popen(['crontab', '-l'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdoutput, erroutput = p.communicate()
+        # D2: a failed READ must never be treated as an empty table —
+        # installing our two lines would wipe all of the user's other
+        # jobs, and the backup would be empty (unrecoverable).
+        if p.returncode != 0 and b'no crontab' not in erroutput.lower():
+            sys.stderr.write("读取现有 crontab 失败，已中止且未做任何修改: "
+                             f"{erroutput.decode(errors='replace')[:200]}\n")
+            return
         crontable = str(stdoutput, 'utf-8').split('\n')
 
         marker1, marker2 = '# annoeva:cron:1', '# annoeva:cron:2'
@@ -98,7 +105,7 @@ class cronlist(object):
         env_prefix = ''
         if os.environ.get('ANNOEVA_HOME'):
             env_prefix = f'env ANNOEVA_HOME={shlex.quote(os.environ["ANNOEVA_HOME"])} '
-        line1 = f'*/18 * * * * {env_prefix}{self.program} cron -m 1   {marker1}'
+        line1 = f'*/{SCAN_INTERVAL_SECONDS // 60} * * * * {env_prefix}{self.program} cron -m 1   {marker1}'
         # C2: 00:00 collides with */18 (which fires at :00) every month;
         # 03:07 never collides, so the monthly cleanup actually runs.
         line2 = f'7 3 1 * * {env_prefix}{self.program} cron -m 2   {marker2}'
@@ -108,20 +115,29 @@ class cronlist(object):
         newtable = []
         found1 = found2 = changed = False
         for line in crontable:
+            # D10: append only the FIRST occurrence — a marker line and a
+            # legacy line coexisting must not produce two identical rows
+            # (two processes every tick -> lock contention -> noise).
             if marker1 in line:
-                found1 = True
-                changed = changed or line != line1
-                newtable.append(line1)
+                changed = changed or line != line1 or found1
+                if not found1:
+                    found1 = True
+                    newtable.append(line1)
             elif marker2 in line:
-                found2 = True
-                changed = changed or line != line2
-                newtable.append(line2)
+                changed = changed or line != line2 or found2
+                if not found2:
+                    found2 = True
+                    newtable.append(line2)
             elif legacy1.search(line):
-                found1 = changed = True
-                newtable.append(line1)
+                changed = True
+                if not found1:
+                    found1 = True
+                    newtable.append(line1)
             elif legacy2.search(line):
-                found2 = changed = True
-                newtable.append(line2)
+                changed = True
+                if not found2:
+                    found2 = True
+                    newtable.append(line2)
             else:
                 newtable.append(line)
         if not found1:
@@ -171,11 +187,13 @@ def get_kill_hook(ptype: str = 'scrna'):
 
 
 def run_kill_hook(ptype: str, proid: str, workdir: str, pid) -> None:
-    """Invoke the kill hook BEFORE the local kill (B8).
+    """Invoke the kill hook BEFORE the local kill (B8/D6).
 
-    Hook argv: <hook...> <proid> <workdir> <pid>. Failure semantics
-    (v3-final decided): warn and continue with the local kill — a stuck
-    local wrapper costs more than scheduler residue.
+    Hook argv: <hook...> <proid> <workdir> <pid>. The hook's real contract
+    is (proid, workdir) — it locates scheduler jobs by those; pid is a
+    HINT and may be 0 (no local process, e.g. after a node reboot while
+    SGE jobs keep running). Called unconditionally when pstat='run'.
+    Failure semantics: warn and continue with the local kill.
     """
     hook = get_kill_hook(ptype)
     if not hook:
