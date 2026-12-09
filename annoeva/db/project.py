@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from pandas import Series
+import glob
 import os
 import subprocess
 import datetime
@@ -9,9 +10,11 @@ from annoeva._utils import generate_shell, decorate_shell
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf
 from annoeva._utils import get_annoeva_path
+from annoeva.notify import notify_error
 
 
 WORK_STAT_FINALIZE_GRACE_SECONDS = 5
+AUTOCONF_LOG_HISTORY = 10  # 每类日志（.o/.e）保留的历史轮转份数
 
 
 @dataclass 
@@ -141,6 +144,12 @@ class Project:
             # (see update_projects_status, protected by the cron file lock).
             if not sqldb.claim_tb_value_sql(self.proid, 'autoconf', 'running', ['N', 'err']):
                 return
+            # Preserve the previous attempt's logs before generate_shell
+            # wipes autoconf.sh.* and this attempt overwrites .o/.e.
+            self._rotate_autoconf_logs(f'{self.workdir}/{analysis_dir}')
+            # Notify only on the FIRST transition into 'err'; silent on
+            # retries of an already-err autoconf (no 18-minute spam).
+            was_err = self.autoconf == 'err'
             aufoconf_programe = get_config_autoconf(self.ptype)
             if aufoconf_programe is None:
                 self.autoconf = 'err'
@@ -151,6 +160,8 @@ class Project:
                     pass
                 with open(conf_stderr, 'w') as f:
                     f.write(f'autoconf program not found!\n')
+                if not was_err:
+                    notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
                 return
 
             content = f'{aufoconf_programe} -in {self.workdir}/{analysis_dir} -t {self.ptype}'
@@ -165,6 +176,8 @@ class Project:
                     pass
                 with open(conf_stderr, 'w') as f:
                     f.write(f'{e}\n')
+                if not was_err:
+                    notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
                 return
         else:
             return
@@ -173,15 +186,13 @@ class Project:
             tss = subprocess.Popen(f"sh {shell}", shell=True, stdout=stdo, stderr=stde)
             tss.communicate()
 
-        with open(conf_stderr, encoding='utf-8', errors='replace') as stde:
-            autoconf_stderr = stde.read()
-        prosper = autoconf_stderr.split('\n')
-        if len(prosper) >= 2:
-            prosper = prosper[-2]
-        else:
-            prosper = '-'
-
-        if prosper == "Live_long_and_prosper":
+        # Success is determined by the sign file written by generate_shell's
+        # && chain (same convention as work.sh), NOT by parsing stderr:
+        # any late/async stderr line after the marker used to break the
+        # penultimate-line check and flip a successful run to 'err'.
+        # generate_shell removes stale autoconf.sh.* (incl. .sign) before
+        # each attempt, so a present sign always belongs to this attempt.
+        if os.path.isfile(f'{shell}.sign'):
             if self.run_num == 0:
                 worksh = f'{self.workdir}/{analysis_dir}/work.sh'
                 decorate_shell(worksh)
@@ -193,6 +204,33 @@ class Project:
         sqldb.update_tb_value_sql(self.proid, 'autoconf', self.autoconf)
         sqldb.update_tb_value_sql(self.proid, 'conf_stde', conf_stderr)
         sqldb.conn.commit()
+        if self.autoconf == 'err' and not was_err:
+            notify_error(self.proid, self.ptype, self.workdir, 'autoconf', conf_stderr)
+
+    def _rotate_autoconf_logs(self, analysis_path: str) -> None:
+        """Preserve previous autoconf logs under timestamped names.
+
+        Rotated files are named autoconf_<YYYYmmdd_HHMMSS>.o/.e so they do
+        NOT match generate_shell's `autoconf.sh.*` cleanup glob and survive
+        subsequent retries. History is capped at AUTOCONF_LOG_HISTORY files
+        per suffix so a persistent 'err' retry loop cannot fill the disk.
+        """
+        shell = f'{analysis_path}/autoconf.sh'
+        ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+        for suffix in ('.o', '.e'):
+            src = shell + suffix
+            try:
+                if os.path.getsize(src) > 0:
+                    os.replace(src, f'{analysis_path}/autoconf_{ts}{suffix}')
+            except OSError:
+                pass
+        for suffix in ('.o', '.e'):
+            history = sorted(glob.glob(f'{analysis_path}/autoconf_*{suffix}'))
+            for old in history[:-AUTOCONF_LOG_HISTORY]:
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
 
     def at_sh(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
         """Execute the work shell script for the project.
@@ -361,4 +399,9 @@ class Project:
         sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
         sqldb.update_tb_value_sql(self.proid, 'etime', etime)
         sqldb.conn.commit()
+        if self.pstat == 'err':
+            # run -> err is by definition a transition (this method only
+            # processes pstat='run'); run() notifies only when IT finalized,
+            # so exactly one of the two paths sends the notification.
+            notify_error(self.proid, self.ptype, self.workdir, 'work', f'{worksh}.e')
         return

@@ -12,6 +12,7 @@ from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime
 from annoeva._utils import kill_worksh_tree
+from annoeva.notify import notify_error
 #from annoeva._utils import format_cell
 import pandas as pd
 
@@ -265,7 +266,17 @@ def run(projectid: str, worksh: str) -> None:
             "WHERE proid = ? AND pstat = 'run' AND pid = ?",
             (pstat, now, projectid, os.getpid()),
         )
+        finalized = tbj.cur.rowcount == 1
         tbj.conn.commit()
+        if finalized and pstat == 'err':
+            # rowcount==1 means this wrapper performed the run -> err
+            # transition; notify exactly once.
+            tbj.cur.execute(
+                "SELECT ptype, workdir FROM projects WHERE proid = ?", (projectid,)
+            )
+            row = tbj.cur.fetchone()
+            ptype, workdir = row if row else ('?', '?')
+            notify_error(projectid, ptype, workdir, 'work', f'{worksh}.e')
     except sqlite3.Error:
         print(f"Failed to update project {projectid} status")
         raise

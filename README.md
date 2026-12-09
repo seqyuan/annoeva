@@ -214,6 +214,19 @@ annoeva conf
 - `~/.annoeva/projects.db`: 项目数据库
 - 自动配置路径映射表
 
+## 报错 webhook 通知（可选）
+在 `~/.annoeva/annoeva.yaml` 中配置 webhook 机器人地址后，项目**首次进入 err 状态**时自动推送告警（含主机名、项目号、出错阶段、日志路径及 stderr 末尾 5 行）：
+
+```yaml
+webhook:
+  url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx
+```
+
+- url 留空或不配置则完全跳过通知，无任何开销
+- 仅在状态跃迁到 err 时通知一次，autoconf 重试失败不会重复轰炸
+- 支持企业微信/飞书/钉钉（按 URL 域名自动适配格式），其他地址发送通用 `{"text": ...}`（Slack 兼容）
+- 发送失败（5 秒超时）仅打印日志，绝不影响 cron 扫描
+
 ## 定时任务设置建议
 ```bash
 # 每18分钟更新项目状态

@@ -101,7 +101,8 @@ def test_autoconf_exe_writes_stdout_and_stderr_files(monkeypatch, tmp_path):
             "#!/bin/sh\n"
             "echo autoconf stdout\n"
             "echo autoconf stderr 1>&2\n"
-            "echo Live_long_and_prosper 1>&2\n",
+            "echo Live_long_and_prosper 1>&2\n"
+            f"echo Live_long_and_prosper > {autoconf_sh}.sign\n",
             encoding="utf-8",
         )
 
@@ -259,6 +260,115 @@ def test_at_sh_v2_releases_claim_when_popen_fails(monkeypatch, tmp_path):
 
     updates = dict((name, value) for _, name, value in db.updates)
     assert updates["pstat"] == "-"  # claim released for the next cron pass
+
+
+def _run_autoconf_with_script(monkeypatch, tmp_path, script_body):
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir(exist_ok=True)
+    autoconf_sh = analysis_dir / "autoconf.sh"
+
+    def fake_generate_shell(shell, content):
+        # mirror real generate_shell: wipe stale autoconf.sh.* (incl. sign)
+        import glob as _glob
+        for f in _glob.glob(str(autoconf_sh) + ".*"):
+            import os
+            os.remove(f)
+        autoconf_sh.write_text(script_body, encoding="utf-8")
+
+    monkeypatch.setattr("annoeva.db.project.get_config_autoconf", lambda ptype: "/bin/true")
+    monkeypatch.setattr("annoeva.db.project.generate_shell", fake_generate_shell)
+
+    db = DummyDB()
+    project = make_project(tmp_path)
+    project.autoconf = "N"
+    project.run_num = 1
+    project.autoconf_exe(db)
+    return db, analysis_dir
+
+
+def test_autoconf_success_survives_late_stderr_noise(monkeypatch, tmp_path):
+    # Old penultimate-line stderr parsing flipped this to 'err'.
+    db, analysis_dir = _run_autoconf_with_script(
+        monkeypatch, tmp_path,
+        "#!/bin/sh\n"
+        "echo Live_long_and_prosper 1>&2\n"
+        f"echo Live_long_and_prosper > {tmp_path}/Analysis/autoconf.sh.sign\n"
+        "echo late async warning 1>&2\n",
+    )
+    updates = dict((name, value) for _, name, value in db.updates)
+    assert updates["autoconf"] == "Y"
+
+
+def test_autoconf_marker_without_sign_is_err(monkeypatch, tmp_path):
+    # Marker text in stderr alone (e.g. printed by the program before a
+    # later failure) must NOT count as success: only the sign file does.
+    db, _ = _run_autoconf_with_script(
+        monkeypatch, tmp_path,
+        "#!/bin/sh\n"
+        "echo Live_long_and_prosper 1>&2\n"
+        "exit 1\n",
+    )
+    updates = dict((name, value) for _, name, value in db.updates)
+    assert updates["autoconf"] == "err"
+
+
+def test_autoconf_retry_preserves_previous_logs(monkeypatch, tmp_path):
+    import glob as _glob
+
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+    (analysis_dir / "autoconf.sh.o").write_text("attempt1 stdout\n", encoding="utf-8")
+    (analysis_dir / "autoconf.sh.e").write_text("attempt1 traceback\n", encoding="utf-8")
+
+    db, analysis_dir = _run_autoconf_with_script(
+        monkeypatch, tmp_path,
+        "#!/bin/sh\n"
+        "echo attempt2 stdout\n"
+        f"echo Live_long_and_prosper > {tmp_path}/Analysis/autoconf.sh.sign\n",
+    )
+
+    rotated_o = _glob.glob(str(analysis_dir / "autoconf_*.o"))
+    rotated_e = _glob.glob(str(analysis_dir / "autoconf_*.e"))
+    assert len(rotated_o) == 1 and len(rotated_e) == 1
+    with open(rotated_o[0], encoding="utf-8") as f:
+        assert f.read() == "attempt1 stdout\n"
+    with open(rotated_e[0], encoding="utf-8") as f:
+        assert f.read() == "attempt1 traceback\n"
+    assert (analysis_dir / "autoconf.sh.o").read_text(encoding="utf-8") == "attempt2 stdout\n"
+    updates = dict((name, value) for _, name, value in db.updates)
+    assert updates["autoconf"] == "Y"
+
+
+def test_autoconf_log_history_is_capped(monkeypatch, tmp_path):
+    import glob as _glob
+    from annoeva.db.project import AUTOCONF_LOG_HISTORY
+
+    analysis_dir = tmp_path / "Analysis"
+    analysis_dir.mkdir()
+    # 12 old rotated .o files + a current .o to rotate -> 13, capped to 10.
+    # Timestamps are relative to now so today's rotation always sorts last.
+    import datetime as _dt
+    old_names = []
+    for days_ago in range(12, 0, -1):
+        ts = (_dt.datetime.now() - _dt.timedelta(days=days_ago)).strftime("%Y%m%d_%H%M%S")
+        name = f"autoconf_{ts}.o"
+        old_names.append(name)
+        (analysis_dir / name).write_text("old\n", encoding="utf-8")
+    (analysis_dir / "autoconf.sh.o").write_text("latest attempt\n", encoding="utf-8")
+
+    _run_autoconf_with_script(
+        monkeypatch, tmp_path,
+        "#!/bin/sh\n"
+        f"echo Live_long_and_prosper > {tmp_path}/Analysis/autoconf.sh.sign\n",
+    )
+
+    remaining = sorted(_glob.glob(str(analysis_dir / "autoconf_*.o")))
+    assert len(remaining) == AUTOCONF_LOG_HISTORY
+    # oldest three removed; newest (today's rotation) kept
+    for name in old_names[:3]:
+        assert not (analysis_dir / name).exists()
+    with open(remaining[-1], encoding="utf-8") as f:
+        assert f.read() == "latest attempt\n"
 
 
 def test_autoconf_exe_skips_when_claim_fails(monkeypatch, tmp_path):
