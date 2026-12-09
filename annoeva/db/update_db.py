@@ -11,7 +11,7 @@ from pandas import read_sql
 from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime
-from annoeva._utils import kill_process_tree
+from annoeva._utils import kill_worksh_tree
 #from annoeva._utils import format_cell
 import pandas as pd
 
@@ -158,36 +158,64 @@ def dele(projectid: str) -> None:
 
 def rerun(projectid: str, all: bool) -> None:
     """Reset a project's status to allow rerunning.
+
+    With all=True, dirstat/info/data/autoconf are reset to 'N' so the next
+    cron pass re-scans them: if info/info.xlsx has been deleted the project
+    waits at '-' until a new one is uploaded; if it still exists it is
+    reused (a warning is printed).
+
+    Stale work.sh.sign/.o/.e are removed so a crashed rerun can never be
+    mistaken for 'done' because of a previous run's sign file.
     
     Args:
         projectid (str): Unique project identifier to rerun
-        all (bool): Rerun from autoconf
+        all (bool): Rerun from autoconf (full re-scan of info/data)
     Raises:
         sqlite3.Error: If database operation fails
     """
     tbj = SQLiteDB(dbpath=DB_PATH)
-    query = '''
-        SELECT * FROM projects 
-        WHERE proid = ?
-    '''
-    project = read_sql(query, con=tbj.conn, params=(projectid,))
-    if project.shape[0] == 0:
-        print(f"Project {projectid} not found")
-        return
-    else:
-        project = Project.from_series(project.iloc[0])
-        if project.pstat == 'run':
-            kill_process_tree(project.pid)
-    
     try:
+        query = '''
+            SELECT * FROM projects 
+            WHERE proid = ?
+        '''
+        project = read_sql(query, con=tbj.conn, params=(projectid,))
+        if project.shape[0] == 0:
+            print(f"Project {projectid} not found")
+            return
+        project = Project.from_series(project.iloc[0])
+        worksh = project.worksh or f'{project.workdir}/Analysis/work.sh'
+
+        if project.pstat == 'run':
+            # Identity-checked kill: refuses reused/unrelated pids.
+            kill_worksh_tree(project.pid, worksh)
+
+        # Remove stale artifacts from the previous run.
+        for suffix in ('.sign', '.o', '.e'):
+            try:
+                os.remove(worksh + suffix)
+            except FileNotFoundError:
+                pass
+
         tbj.update_tb_value_sql(projectid, 'pstat', '-')
         tbj.update_tb_value_sql(projectid, 'stime', '')
         tbj.update_tb_value_sql(projectid, 'etime', '')
+        tbj.update_tb_value_sql(projectid, 'pid', 0)
+        tbj.update_tb_value_sql(projectid, 'p_args', '')
         tbj.update_tb_value_sql(projectid, 'run_num', 2)
         if all:
+            tbj.update_tb_value_sql(projectid, 'dirstat', 'N')
+            tbj.update_tb_value_sql(projectid, 'info', 'N')
+            tbj.update_tb_value_sql(projectid, 'data', 'N')
             tbj.update_tb_value_sql(projectid, 'autoconf', 'N')
-            tbj.update_tb_value_sql(projectid, 'conf_stde', None)
+            tbj.update_tb_value_sql(projectid, 'conf_stde', '')
             tbj.update_tb_value_sql(projectid, 'run_num', 0)
+            infofile = f'{project.workdir}/info/info.xlsx'
+            if os.path.isfile(infofile):
+                print(f"注意: {infofile} 仍存在，下轮扫描将复用它；"
+                      f"如需更换请先替换或删除该文件，项目将在新表就位后自动继续")
+            else:
+                print(f"info.xlsx 已不存在，项目将保持 '-' 等待新信息搜集表，上传后自动继续")
         tbj.conn.commit()
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")
@@ -226,11 +254,16 @@ def run(projectid: str, worksh: str) -> None:
     
     tbj = SQLiteDB(dbpath=DB_PATH)
     try:
-        # Only finalize if the project is still marked 'run': a concurrent
-        # rerun/delete may have changed the state while work.sh executed.
+        # Only finalize if this project is still 'run' AND still owned by
+        # this wrapper process: a concurrent rerun may have killed us
+        # (partially) and started a new run whose state we must not clobber.
+        # at_sh_v2 records this wrapper's pid, so os.getpid() must match.
+        # (A manually invoked `annoeva run` won't match; cron's
+        # check_work_stat will finalize it via sign/process detection.)
         tbj.cur.execute(
-            "UPDATE projects SET pstat = ?, etime = ? WHERE proid = ? AND pstat = 'run'",
-            (pstat, now, projectid),
+            "UPDATE projects SET pstat = ?, etime = ? "
+            "WHERE proid = ? AND pstat = 'run' AND pid = ?",
+            (pstat, now, projectid, os.getpid()),
         )
         tbj.conn.commit()
     except sqlite3.Error:

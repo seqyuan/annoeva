@@ -118,9 +118,6 @@ class Project:
             return
         if os.path.isfile(f'{self.workdir}/{datasign}'):
             self.data = 'Y'
-        else:
-            if os.path.isfile(f'{self.workdir}/{datasign}'):
-                self.data = 'Y'
         sqldb.update_tb_value_sql(self.proid, 'data', self.data)
         sqldb.conn.commit()
 

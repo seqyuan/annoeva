@@ -321,6 +321,163 @@ def test_cron_mode1_skips_when_lock_held(monkeypatch, tmp_path):
         update_db.cron(1)  # must skip silently, not raise, not sys.exit
 
 
+def test_rerun_all_resets_scan_states_and_removes_stale_sign(monkeypatch, tmp_path, capsys):
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    analysis = tmp_path / "Analysis"
+    analysis.mkdir()
+    worksh = analysis / "work.sh"
+    worksh.write_text("#!/bin/sh\n", encoding="utf-8")
+    (analysis / "work.sh.sign").write_text("Live_long_and_prosper\n", encoding="utf-8")
+    (analysis / "work.sh.o").write_text("old stdout\n", encoding="utf-8")
+    (analysis / "work.sh.e").write_text("old stderr\n", encoding="utf-8")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    for name, value in (("dirstat", "Y"), ("info", "Y"), ("data", "Y"),
+                        ("autoconf", "Y"), ("pstat", "err"), ("worksh", str(worksh))):
+        db.update_tb_value_sql("P001", name, value)
+    db.close_db()
+
+    update_db.rerun("P001", all=True)
+
+    assert not (analysis / "work.sh.sign").exists()
+    assert not (analysis / "work.sh.o").exists()
+    assert not (analysis / "work.sh.e").exists()
+    db = SQLiteDB(dbpath=dbpath)
+    try:
+        db.cur.execute("SELECT dirstat, info, data, autoconf, pstat, run_num, pid "
+                       "FROM projects WHERE proid = 'P001'")
+        dirstat, info, data, autoconf, pstat, run_num, pid = db.cur.fetchone()
+        assert (dirstat, info, data, autoconf) == ("N", "N", "N", "N")
+        assert pstat == "-"
+        assert run_num == 0
+        assert pid == 0
+    finally:
+        db.close_db()
+    # info.xlsx absent -> waiting message
+    assert "等待新信息搜集表" in capsys.readouterr().out
+
+
+def test_rerun_all_warns_when_info_file_still_present(monkeypatch, tmp_path, capsys):
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    (tmp_path / "Analysis").mkdir()
+    infodir = tmp_path / "info"
+    infodir.mkdir()
+    (infodir / "info.xlsx").write_bytes(b"old wrong table")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "err")
+    db.close_db()
+
+    update_db.rerun("P001", all=True)
+
+    assert "仍存在" in capsys.readouterr().out
+
+
+def test_rerun_plain_removes_stale_sign(monkeypatch, tmp_path):
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    analysis = tmp_path / "Analysis"
+    analysis.mkdir()
+    worksh = analysis / "work.sh"
+    worksh.write_text("#!/bin/sh\n", encoding="utf-8")
+    (analysis / "work.sh.sign").write_text("Live_long_and_prosper\n", encoding="utf-8")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "done")
+    db.update_tb_value_sql("P001", "worksh", str(worksh))
+    db.close_db()
+
+    update_db.rerun("P001", all=False)
+
+    assert not (analysis / "work.sh.sign").exists()
+
+
+def test_kill_worksh_tree_refuses_unrelated_pid():
+    import os
+    from annoeva._utils import kill_worksh_tree
+
+    # Current pytest process cmdline does not contain this worksh path;
+    # the helper must refuse to kill it and find no matching process.
+    assert kill_worksh_tree(os.getpid(), "/nonexistent/annoeva/work.sh") is False
+    assert kill_worksh_tree(0, "") is False
+
+
+def test_update_tb_value_sql_handles_quotes_and_none(tmp_path):
+    db = SQLiteDB(dbpath=str(tmp_path / "projects.db"))
+    try:
+        db.crt_tb_sql()
+        db.insert_tb_sql("P001", "scrna", str(tmp_path))
+        tricky = "/data/it's a dir/Analysis"
+        db.update_tb_value_sql("P001", "workdir", tricky)
+        db.update_tb_value_sql("P001", "conf_stde", None)
+        db.cur.execute("SELECT workdir, conf_stde FROM projects WHERE proid = 'P001'")
+        workdir, conf_stde = db.cur.fetchone()
+        assert workdir == tricky
+        assert conf_stde is None
+        with pytest.raises(ValueError):
+            db.update_tb_value_sql("P001", "pstat = 'x', workdir", "injected")
+    finally:
+        db.close_db()
+
+
+def test_run_finalizes_only_own_pid(monkeypatch, tmp_path):
+    import os
+
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "run")
+    db.update_tb_value_sql("P001", "pid", os.getpid())  # this wrapper owns the run
+    db.close_db()
+
+    update_db.run("P001", str(worksh))
+
+    db = SQLiteDB(dbpath=dbpath)
+    try:
+        db.cur.execute("SELECT pstat FROM projects WHERE proid = 'P001'")
+        assert db.cur.fetchone()[0] == "err"  # exit 0 but no sign -> err
+    finally:
+        db.close_db()
+
+
+def test_run_does_not_clobber_new_run_owned_by_other_pid(monkeypatch, tmp_path):
+    dbpath = str(tmp_path / "projects.db")
+    monkeypatch.setattr(update_db, "DB_PATH", dbpath)
+    worksh = tmp_path / "work.sh"
+    worksh.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    db = SQLiteDB(dbpath=dbpath)
+    db.crt_tb_sql()
+    db.insert_tb_sql("P001", "scrna", str(tmp_path))
+    db.update_tb_value_sql("P001", "pstat", "run")
+    db.update_tb_value_sql("P001", "pid", 999999999)  # a NEW run owns the state
+    db.close_db()
+
+    update_db.run("P001", str(worksh))
+
+    db = SQLiteDB(dbpath=dbpath)
+    try:
+        db.cur.execute("SELECT pstat, etime FROM projects WHERE proid = 'P001'")
+        pstat, etime = db.cur.fetchone()
+        assert pstat == "run"  # old wrapper must not finalize the new run
+        assert etime in (None, "")
+    finally:
+        db.close_db()
+
+
 def test_run_does_not_overwrite_state_when_not_running(monkeypatch, tmp_path):
     dbpath = str(tmp_path / "projects.db")
     monkeypatch.setattr(update_db, "DB_PATH", dbpath)

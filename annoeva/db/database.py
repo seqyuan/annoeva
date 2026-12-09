@@ -1,8 +1,12 @@
 import os
 import sqlite3
 from dataclasses import dataclass, field
-from annoeva._utils import kill_process_tree
+from annoeva._utils import kill_worksh_tree
 from pandas import read_sql, DataFrame
+
+VALID_COLUMNS = ['id', 'user', 'proid', 'ptype', 'workdir', 'dirstat',
+                 'info', 'data', 'autoconf', 'conf_stde', 'worksh',
+                 'pid', 'p_args', 'stime', 'etime', 'pstat', 'run_num']
 
 @dataclass
 class SQLiteDB:
@@ -107,8 +111,10 @@ class SQLiteDB:
             name (str): Field name to update
             value (str): New value to set
         """
-        update_sql = f"update projects set \'{name}\'=\'{value}\' where proid=\'{proid}\'"
-        self.cur.execute(update_sql)
+        if name not in VALID_COLUMNS:
+            raise ValueError(f"Invalid column name: {name}")
+        update_sql = f"UPDATE projects SET {name} = ? WHERE proid = ?"
+        self.cur.execute(update_sql, (value, proid))
         self.conn.commit()
 
     def claim_tb_value_sql(self, proid: str, name: str, new_value: str, expected_values) -> bool:
@@ -130,10 +136,7 @@ class SQLiteDB:
         Raises:
             ValueError: If name is not a valid column name
         """
-        valid_columns = ['id', 'user', 'proid', 'ptype', 'workdir', 'dirstat',
-                        'info', 'data', 'autoconf', 'conf_stde', 'worksh',
-                        'pid', 'p_args', 'stime', 'etime', 'pstat', 'run_num']
-        if name not in valid_columns:
+        if name not in VALID_COLUMNS:
             raise ValueError(f"Invalid column name: {name}")
         expected_values = list(expected_values)
         placeholders = ','.join('?' for _ in expected_values)
@@ -155,11 +158,7 @@ class SQLiteDB:
         Raises:
             ValueError: If key is not a valid column name
         """
-        valid_columns = ['id', 'user', 'proid', 'ptype', 'workdir', 'dirstat', 
-                        'info', 'data', 'autoconf', 'conf_stde', 'worksh', 
-                        'pid', 'p_args', 'stime', 'etime', 'pstat', 'run_num']
-                        
-        if key not in valid_columns:
+        if key not in VALID_COLUMNS:
             raise ValueError(f"Invalid column name: {key}")
             
         query = "SELECT * FROM projects WHERE ? = ?"
@@ -188,8 +187,9 @@ class SQLiteDB:
             self.conn.commit()
             
             pid = df.loc[0, "pid"]
-            if df.loc[0, "pstat"] == 'run' and pid:
-                kill_process_tree(pid)
+            if df.loc[0, "pstat"] == 'run':
+                worksh = df.loc[0, "worksh"] or f"{df.loc[0, 'workdir']}/Analysis/work.sh"
+                kill_worksh_tree(pid, worksh)
             
         except sqlite3.Error as e:
             print(f"Database error: {e}")

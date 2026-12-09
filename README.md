@@ -59,7 +59,14 @@ annoeva rerun -p <project_id> [-a]
 ```
 参数说明：
 - `-p/--projectid`: 需要重运行的项目ID
-- `-a/--all`: 从自动配置开始重新运行（可选标志）
+- `-a/--all`: 从自动配置开始重新运行，并重置 dirstat/info/data 状态让 cron 重新扫描（可选标志）
+
+信息搜集表传错的处理流程：
+1. 手动删除（或替换）`info/info.xlsx`
+2. 执行 `annoeva rerun -p <project_id> -a`
+3. 项目回到 `-` 等待状态；新信息搜集表上传后 cron 自动检测并继续分析，无需再次手动操作
+
+两种 rerun 都会清理上一轮的 `work.sh.sign/.o/.e`，避免旧 sign 文件把失败的重跑误判为 done；运行中的项目会先验证进程身份再终止，防止误杀 pid 复用后的无关进程。
 
 **运行逻辑详解：**
 1. **进程终止**：如果项目正在运行（pstat='run'），会调用 `kill_process_tree()` 终止整个进程树

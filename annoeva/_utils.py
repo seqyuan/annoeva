@@ -179,6 +179,65 @@ def get_annoeva_path() -> str:
     except Exception:
         return "路径未找到"
 
+def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
+    """Kill a project's process tree only after verifying its identity.
+
+    Guards against PID reuse: the recorded pid is killed only if its cmdline
+    still references this project's work.sh. Otherwise scans for the real
+    running process; if none is found, nothing is killed.
+
+    Args:
+        pid: Recorded process id (may be stale/reused; 0/None allowed)
+        worksh (str): Absolute path of the project's work.sh
+        sig: Signal to send (default: SIGTERM)
+
+    Returns:
+        bool: True if a matching process tree was killed, False otherwise
+    """
+    if not worksh:
+        print("worksh 路径为空，无法验证进程身份，拒绝 kill")
+        return False
+    worksh_abs = os.path.abspath(worksh)
+
+    def _matches_cmd(cmd: str) -> bool:
+        return worksh in cmd or worksh_abs in cmd
+
+    target = None
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        pid = 0
+    if pid:
+        try:
+            proc = psutil.Process(pid)
+            if _matches_cmd(' '.join(proc.cmdline())):
+                target = pid
+            else:
+                print(f"pid {pid} 已被其他进程复用，跳过直接 kill")
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.AccessDenied:
+            # Cannot verify identity; refuse rather than risk killing
+            # an unrelated process.
+            print(f"无法验证 pid {pid} 身份，拒绝 kill")
+            return False
+
+    if target is None:
+        for proc in psutil.process_iter(['pid', 'cmdline']):
+            try:
+                cmd = ' '.join(proc.info.get('cmdline') or [])
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            if _matches_cmd(cmd):
+                target = proc.info['pid']
+                break
+
+    if target is None:
+        print(f"未找到 {worksh} 对应的运行进程")
+        return False
+    return kill_process_tree(target, sig=sig)
+
+
 def kill_process_tree(pid, sig=signal.SIGTERM):
     """Kill a process tree including all its children.
     
