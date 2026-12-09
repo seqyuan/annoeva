@@ -32,7 +32,7 @@ class Project:
         workdir (str): Working directory path
         dirstat (str): Directory status [Y|N]
         info (str): Info file status [Y|N]
-        data (str): Data status [Y|N|err]
+        data (str): Data status [Y|N]
         autoconf (str): Auto-config status [Y|N|err]
         worksh (str): work.sh file path
         pid (int): Process ID of running job
@@ -129,10 +129,12 @@ class Project:
         """
         if self.data == 'Y':
             return
+        # B18: only write when the value actually changes (the old code
+        # committed an unchanged 'N' on every scan).
         if os.path.isfile(f'{self.workdir}/{datasign}'):
             self.data = 'Y'
-        sqldb.update_tb_value_sql(self.proid, 'data', self.data)
-        sqldb.conn.commit()
+            sqldb.update_tb_value_sql(self.proid, 'data', self.data)
+            sqldb.conn.commit()
 
     def autoconf_exe(self, sqldb: SQLiteDB, analysis_dir: str = 'Analysis') -> None:
         """Execute auto-configuration for the project.
@@ -302,7 +304,8 @@ class Project:
             # on the serial cron scan loop.
             with open(wrapper_log, 'a') as logf:
                 proc = subprocess.Popen(command, stdout=logf, stderr=logf,
-                                        cwd=f'{self.workdir}/{analysis_dir}')
+                                        cwd=f'{self.workdir}/{analysis_dir}',
+                                        start_new_session=True)
         except Exception:
             # Release the claim so the next cron pass can retry.
             sqldb.update_tb_value_sql(self.proid, 'pstat', '-')

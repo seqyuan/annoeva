@@ -266,25 +266,13 @@ def cmdline_matches_worksh(cmdline, worksh: str, proc=None) -> bool:
     return False
 
 
-def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
-    """Kill a project's process tree only after verifying its identity.
+def resolve_worksh_pid(pid, worksh: str) -> int:
+    """Return the identity-verified pid running worksh, or 0.
 
-    Guards against PID reuse: the recorded pid is killed only if its cmdline
-    still references this project's work.sh. Otherwise scans for the real
-    running process; if none is found, nothing is killed.
-
-    Args:
-        pid: Recorded process id (may be stale/reused; 0/None allowed)
-        worksh (str): Absolute path of the project's work.sh
-        sig: Signal to send (default: SIGTERM)
-
-    Returns:
-        bool: True if a matching process tree was killed, False otherwise
+    Checks the recorded pid first (refuses reused pids), then scans the
+    process table. AccessDenied on the recorded pid refuses (returns 0
+    with a message) rather than risking an unrelated kill.
     """
-    if not worksh:
-        print("worksh 路径为空，无法验证进程身份，拒绝 kill")
-        return False
-
     target = None
     try:
         pid = int(pid)
@@ -300,10 +288,8 @@ def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
         except psutil.NoSuchProcess:
             pass
         except psutil.AccessDenied:
-            # Cannot verify identity; refuse rather than risk killing
-            # an unrelated process.
             print(f"无法验证 pid {pid} 身份，拒绝 kill")
-            return False
+            return 0
 
     if target is None:
         for proc in psutil.process_iter(['pid', 'cmdline']):
@@ -314,11 +300,76 @@ def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
             if cmdline_matches_worksh(cmdline, worksh, proc):
                 target = proc.info['pid']
                 break
+    return target or 0
 
-    if target is None:
+
+def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> bool:
+    """Kill a project's process tree only after verifying its identity.
+
+    Guards against PID reuse: the recorded pid is killed only if its
+    cmdline still references this project's work.sh. Otherwise scans for
+    the real running process; if none is found, nothing is killed.
+
+    B8/§2.1: for SESSION LEADERS (pgid == pid, i.e. launched with
+    start_new_session=True) kill the whole process group — catches
+    double-forked descendants the psutil tree walk misses. Non-leaders
+    (legacy wrappers) MUST fall back to the tree walk: their pgid belongs
+    to the spawning cron/CLI group and killpg would hit innocent
+    processes. Identity is re-verified right before signaling (TOCTOU).
+
+    Args:
+        pid: Recorded process id (may be stale/reused; 0/None allowed)
+        worksh (str): Absolute path of the project's work.sh
+        sig: Signal to send (default: SIGTERM)
+
+    Returns:
+        bool: True if a matching process tree was killed, False otherwise
+    """
+    if not worksh:
+        print("worksh 路径为空，无法验证进程身份，拒绝 kill")
+        return False
+    target = resolve_worksh_pid(pid, worksh)
+    if not target:
         print(f"未找到 {worksh} 对应的运行进程")
         return False
-    return kill_process_tree(target, sig=sig)
+
+    try:
+        proc = psutil.Process(target)
+        create_time = proc.create_time()
+        pgid = os.getpgid(target)
+    except (psutil.NoSuchProcess, ProcessLookupError):
+        return True  # already gone
+    except (psutil.AccessDenied, PermissionError):
+        return kill_process_tree(target, sig=sig)
+
+    if pgid != target:
+        # NOT a session leader: killpg would signal an unrelated group.
+        return kill_process_tree(target, sig=sig)
+
+    # Session leader: re-verify identity, then kill the group.
+    try:
+        proc = psutil.Process(target)
+        if (proc.create_time() != create_time
+                or not cmdline_matches_worksh(proc.cmdline(), worksh, proc)):
+            print("kill 前二次校验失败，进程身份已变化，拒杀")
+            return False
+        os.killpg(pgid, sig)
+    except (psutil.NoSuchProcess, ProcessLookupError):
+        return True
+    except (psutil.AccessDenied, PermissionError):
+        return kill_process_tree(target, sig=sig)
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    return True
 
 
 def kill_process_tree(pid, sig=signal.SIGTERM):

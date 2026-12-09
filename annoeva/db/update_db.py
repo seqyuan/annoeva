@@ -1,7 +1,9 @@
 import os
+import re
 import sys
 import json
 import time
+import socket
 import sqlite3
 import fcntl
 from contextlib import contextmanager
@@ -12,16 +14,16 @@ import subprocess
 from pandas import read_sql
 from annoeva.db import SQLiteDB
 from .project import Project
-from datetime import datetime
-from annoeva._utils import kill_worksh_tree, decorate_shell
+from datetime import datetime, timedelta
+import psutil
+from annoeva._utils import kill_worksh_tree, decorate_shell, _get_yaml_data
+from annoeva.config.conf import run_kill_hook
 from annoeva.notify import notify_error, notify_text
-#from annoeva._utils import format_cell
+from annoeva.paths import (DB_PATH, LOCK_PATH, CONF_PATH, HEARTBEAT_PATH,
+                           ALERT_STATE_PATH, LOCKS_DIR, ARCHIVE_DIR,
+                           warn_if_network_fs)
 import pandas as pd
 
-DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
-LOCK_PATH = str(Path.home() / '.annoeva' / 'cron.lock')  # cron 互斥锁路径
-HEARTBEAT_PATH = str(Path.home() / '.annoeva' / 'last_scan.json')  # B3 扫描心跳
-ALERT_STATE_PATH = str(Path.home() / '.annoeva' / 'last_alert.json')  # 停摆告警去重
 STALL_THRESHOLD_SECONDS = 900  # 心跳年龄超过此值判疑似停摆
 ALERT_DEDUP_SECONDS = 3600  # 停摆告警 1 小时内不重发
 
@@ -149,6 +151,54 @@ def update_projects_status() -> None:
         if tbj:
             tbj.close_db()
 
+def _check_cronnode() -> bool:
+    """B5: cron may only run on the configured cronnode. Manual
+    stat/rerun/delete stay unrestricted (they are the escape hatch)."""
+    try:
+        if os.path.isfile(CONF_PATH):
+            conf = _get_yaml_data(CONF_PATH) or {}
+            node = conf.get('cronnode')
+            if node and str(node) != socket.gethostname():
+                print(f"cronnode 为 {node}，本机为 {socket.gethostname()}；"
+                      f"拒绝在本节点执行 cron（人工 stat/rerun/delete 不受限）")
+                return False
+    except Exception:
+        pass
+    return True
+
+
+def cleanup_old_projects(days: int = 30) -> None:
+    """B11: archive then delete finished/failed projects older than `days`.
+
+    The cutoff is computed in Python from the SAME clock that writes
+    etime (datetime.now, local time) — SQLite datetime('now') is UTC and
+    would skew the boundary by the TZ offset. Empty/NULL etime is guarded
+    (empty string sorts before any date and would be mass-deleted).
+    """
+    cutoff = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
+    tbj = None
+    try:
+        tbj = SQLiteDB(dbpath=DB_PATH)
+        df = read_sql(
+            "SELECT * FROM projects WHERE pstat IN ('done','err') "
+            "AND etime IS NOT NULL AND etime <> '' AND etime < ?",
+            con=tbj.conn, params=(cutoff,))
+        if df.shape[0] == 0:
+            print("cleanup: 无超过保留期的项目")
+            return
+        os.makedirs(ARCHIVE_DIR, exist_ok=True)
+        archive = os.path.join(
+            ARCHIVE_DIR, f"cleanup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
+        df.to_csv(archive, index=False)
+        for proid in df['proid']:
+            tbj.cur.execute("DELETE FROM projects WHERE proid = ?", (proid,))
+        tbj.conn.commit()
+        print(f"cleanup: 已归档并删除 {df.shape[0]} 个项目 → {archive}")
+    finally:
+        if tbj:
+            tbj.close_db()
+
+
 def cron(mode: int) -> None:
     """Run periodic tasks based on the specified mode.
     
@@ -158,6 +208,12 @@ def cron(mode: int) -> None:
     Raises:
         ValueError: If invalid mode is provided
     """
+    if mode not in (1, 2):
+        print("mode should be 1 or 2")
+        sys.exit(1)
+    warn_if_network_fs()
+    if not _check_cronnode():
+        sys.exit(1)
     if mode == 1:
         with cron_lock() as acquired:
             if not acquired:
@@ -170,11 +226,15 @@ def cron(mode: int) -> None:
                 print(f"Failed to update project status: {e}")
                 sys.exit(1)
     elif mode == 2:
-        # TODO: Implement cleanup of old projects
-        pass
-    else:
-        print("mode should be 1 or 2")
-        sys.exit(1)
+        with cron_lock() as acquired:
+            if not acquired:
+                print("Another annoeva cron is already running; skipping cleanup.")
+                return
+            try:
+                cleanup_old_projects()
+            except Exception as e:
+                print(f"Failed to cleanup old projects: {e}")
+                sys.exit(1)
 
 def addproject(projectid: str, pipetype: str, workdir: str) -> None:
     """Add a new project to the database.
@@ -256,8 +316,19 @@ def rerun(projectid: str, all: bool) -> None:
         worksh = project.worksh or f'{project.workdir}/Analysis/work.sh'
 
         if project.pstat == 'run':
-            # Identity-checked kill: refuses reused/unrelated pids.
-            kill_worksh_tree(project.pid, worksh)
+            # B8: scheduler-side hook first (e.g. qdel), then identity-checked
+            # local kill; hook failure warns but does not block the local kill.
+            run_kill_hook(project.ptype, project.proid, project.workdir, project.pid)
+            killed = kill_worksh_tree(project.pid, worksh)
+            if not killed:
+                try:
+                    still_there = psutil.pid_exists(int(project.pid))
+                except (TypeError, ValueError):
+                    still_there = False
+                if still_there:
+                    print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
+                          f"（请人工排查 pid {project.pid}）")
+                    return
 
         # Remove stale artifacts from the previous run.
         for suffix in ('.sign', '.o', '.e'):
@@ -298,7 +369,28 @@ def rerun(projectid: str, all: bool) -> None:
         tbj.close_db()
         
         
-def run(projectid: str, worksh: str) -> None:
+def run(projectid: str, worksh: str, force: bool = False) -> None:
+    """Execute a project's work script under a per-project exclusive lock.
+
+    B9: a non-blocking flock on ANNOEVA_HOME/locks/<proid>.lock (LOCAL
+    disk — never the NFS workdir) prevents manual-vs-cron and
+    manual-vs-manual double execution, which would also truncate the
+    running task's .o/.e logs. --force skips the lock (documented risk).
+    """
+    if force:
+        _execute_run(projectid, worksh)
+        return
+    safe = re.sub(r'[^\w.-]', '_', str(projectid))  # N2: no path traversal
+    lockpath = os.path.join(LOCKS_DIR, f'{safe}.lock')
+    with cron_lock(lockpath) as acquired:
+        if not acquired:
+            print(f"项目 {projectid} 正在执行（见 annoeva stat -p {projectid}）；"
+                  f"如确需强制执行请加 --force（将截断在跑任务的 .o/.e 日志）")
+            return
+        _execute_run(projectid, worksh)
+
+
+def _execute_run(projectid: str, worksh: str) -> None:
     """Execute a project's work script and update its status.
     
     Args:

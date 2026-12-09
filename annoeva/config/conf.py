@@ -1,5 +1,7 @@
 import socket
 import re
+import shlex
+import subprocess
 from dataclasses import dataclass
 from annoeva._utils import _get_yaml_data
 import subprocess
@@ -12,9 +14,7 @@ from pathlib import Path
 import yaml
 
 from annoeva.db.database import SQLiteDB
-
-DB_PATH = str(Path.home() / '.annoeva' / 'projects.db')  # 数据库路径常量
-DB_DIR = os.path.expanduser(os.path.dirname(DB_PATH))
+from annoeva.paths import DB_PATH, DB_DIR, CONF_PATH
 
 def personal_config():
     """Initialize personal configuration for annoeva.
@@ -120,6 +120,43 @@ class cronlist(object):
         pipe.flush()
         pipe.close()
 
+def get_kill_hook(ptype: str = 'scrna'):
+    """Per-ptype scheduler-side kill hook (B8), e.g. a qdel wrapper.
+
+    Configured as kill_hook: {scrna: /path/hook.sh} in annoeva.yaml.
+    Never raises; absent config means no hook.
+    """
+    try:
+        if os.path.isfile(CONF_PATH):
+            conf = _get_yaml_data(CONF_PATH) or {}
+            hooks = conf.get('kill_hook') or {}
+            if isinstance(hooks, dict):
+                return hooks.get(ptype)
+    except Exception:
+        pass
+    return None
+
+
+def run_kill_hook(ptype: str, proid: str, workdir: str, pid) -> None:
+    """Invoke the kill hook BEFORE the local kill (B8).
+
+    Hook argv: <hook...> <proid> <workdir> <pid>. Failure semantics
+    (v3-final decided): warn and continue with the local kill — a stuck
+    local wrapper costs more than scheduler residue.
+    """
+    hook = get_kill_hook(ptype)
+    if not hook:
+        return
+    try:
+        argv = shlex.split(str(hook)) + [str(proid), str(workdir), str(pid)]
+        r = subprocess.run(argv, timeout=60, capture_output=True)
+        if r.returncode != 0:
+            err = r.stderr.decode(errors='replace')[:200]
+            print(f"kill_hook 退出码 {r.returncode}（警告，继续本地 kill）: {err}")
+    except Exception as e:
+        print(f"kill_hook 执行失败（警告，继续本地 kill）: {e}")
+
+
 def get_autoconf_timeout(default: int = 600) -> int:
     """Read autoconf_timeout_seconds from user config; fallback to default.
 
@@ -160,7 +197,6 @@ def get_config_autoconf(ptype: str = 'scrna') -> Path:
     
     # 优先级2：包内默认配置文件
     try:
-        print(importlib.resources.path("annoeva.config", "evaconf.yaml"),11111)
         with importlib.resources.path("annoeva.config", "evaconf.yaml") as default_config:
             conf = _get_yaml_data(default_config)
             if 'autoconf' in conf:
@@ -171,32 +207,24 @@ def get_config_autoconf(ptype: str = 'scrna') -> Path:
         return None
 
 def add_config_autoconf(autoconf_path: str, ptype: str = 'scrna') -> Path:
-    """Add autoconfiguration path for specified product type.
+    """Add autoconfiguration path for specified product type (B4a).
+
+    Writes the USER-level ~/.annoeva/annoeva.yaml (read side already
+    prefers it): survives package upgrades/reinstalls, needs no
+    site-packages write permission, no cross-user clobbering. The
+    packaged evaconf.yaml is a read-only default.
     
     Args:
         autoconf_path (str): Path to auto configuration file
         ptype (str): Product type identifier (default: 'scrna')
-    
-    Add autoconf path to default package configuration (evaconf.yaml)
     """
-    try:
-        with importlib.resources.path("annoeva.config", "evaconf.yaml") as default_config:
-            conf = _get_yaml_data(default_config)
-            
-            # 初始化autoconf节点如果不存在
-            if 'autoconf' not in conf:
-                conf['autoconf'] = {}
-                
-            # 更新配置
-            conf['autoconf'][ptype] = autoconf_path
-            
-            # 保存修改后的配置
-            with open(default_config, 'w', encoding='utf-8') as f:
-                yaml.safe_dump(conf, f, allow_unicode=True, sort_keys=False)
-            
-            return Path(default_config)
-            
-    except PermissionError as e:
-        print(f"权限不足无法修改配置文件: {e.filename}")
-    except Exception as e:
-        print(f"保存配置时发生错误: {str(e)}")
+    os.makedirs(DB_DIR, exist_ok=True)
+    conf = {}
+    if os.path.isfile(CONF_PATH):
+        conf = _get_yaml_data(CONF_PATH) or {}
+    if not isinstance(conf.get('autoconf'), dict):
+        conf['autoconf'] = {}
+    conf['autoconf'][ptype] = autoconf_path
+    with open(CONF_PATH, 'w', encoding='utf-8') as f:
+        yaml.safe_dump(conf, f, allow_unicode=True, sort_keys=False)
+    return Path(CONF_PATH)

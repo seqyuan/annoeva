@@ -23,7 +23,7 @@ from typing import Optional
 
 from annoeva._utils import _get_yaml_data
 
-CONF_PATH = str(Path.home() / '.annoeva' / 'annoeva.yaml')
+from annoeva.paths import CONF_PATH
 WEBHOOK_TIMEOUT_SECONDS = 5
 LOG_TAIL_LINES = 5
 LOG_TAIL_LINE_MAX_CHARS = 200

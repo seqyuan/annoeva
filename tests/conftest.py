@@ -24,3 +24,12 @@ def _isolate_side_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "annoeva.db.project.get_autoconf_timeout", lambda default=600: default
     )
+    monkeypatch.setattr(
+        "annoeva.db.update_db.LOCKS_DIR", str(tmp_path / "locks")
+    )
+    monkeypatch.setattr(
+        "annoeva.db.update_db.ARCHIVE_DIR", str(tmp_path / "archive")
+    )
+    monkeypatch.setattr(
+        "annoeva.db.update_db.CONF_PATH", str(tmp_path / "absent_conf.yaml")
+    )

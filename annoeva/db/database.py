@@ -52,7 +52,7 @@ class SQLiteDB:
         workdir: workdir path
         dirstat: workdir status [Y|N], default: N
         info: info.xlsx file status [Y|N], default: N
-        data: data status [Y|N|err], default: N
+        data: data status [Y|N], default: N
         autoconf: auto config status [Y|N|err], default: N
         conf_stde: auto config stderr
         worksh: work.sh file path
@@ -202,14 +202,30 @@ class SQLiteDB:
             if df.shape[0] == 0:
                 print(f"project {projectid} not found")
                 return
-                
-            self.cur.execute("DELETE FROM projects WHERE proid = ?", (projectid,))
-            self.conn.commit()
-            
+
+            # B8: kill BEFORE deleting the row — a failed kill must not
+            # leave an untracked running pipeline. Hook first (scheduler
+            # side), then identity-checked local kill.
             pid = df.loc[0, "pid"]
             if df.loc[0, "pstat"] == 'run':
                 worksh = df.loc[0, "worksh"] or f"{df.loc[0, 'workdir']}/Analysis/work.sh"
-                kill_worksh_tree(pid, worksh)
+                # lazy import: conf imports this module (avoid cycle)
+                from annoeva.config.conf import run_kill_hook
+                run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"], pid)
+                killed = kill_worksh_tree(pid, worksh)
+                if not killed:
+                    import psutil
+                    try:
+                        still_there = psutil.pid_exists(int(pid))
+                    except (TypeError, ValueError):
+                        still_there = False
+                    if still_there:
+                        print(f"无法终止项目 {projectid} 的运行进程，删除中止"
+                              f"（请人工排查 pid {pid}）")
+                        return
+
+            self.cur.execute("DELETE FROM projects WHERE proid = ?", (projectid,))
+            self.conn.commit()
             
         except sqlite3.Error as e:
             print(f"Database error: {e}")

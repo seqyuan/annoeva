@@ -217,6 +217,15 @@ annoeva conf
 - `~/.annoeva/projects.db`: 项目数据库
 - 自动配置路径映射表
 
+集群环境建议：
+- `ANNOEVA_HOME` 环境变量可改指存储域（默认 `~/.annoeva`）；home 在 NFS 上时**强烈建议指向节点本地盘**（SQLite WAL 与文件锁在网络文件系统上不可靠，启动时会打印警告）
+- `cronnode` 配置限制 cron 只在指定节点执行（人工 stat/rerun/delete 不受限）
+- `autoconf_timeout_seconds`（默认 600）：autoconf 超时判 err 并告警
+- `kill_hook: {scrna: /path/hook.sh}`：rerun/delete 终止本地进程前先调用钩子（入参 proid workdir pid），用于 qdel 等调度器侧清理；钩子失败仅警告不阻断本地 kill
+- `annoeva run --force`：跳过项目执行锁强制执行（会截断在跑任务的 .o/.e 日志，慎用）
+- `cron -m 2`：归档并删除结束超过 30 天的 done/err 项目（CSV 存于 `ANNOEVA_HOME/archive/`）
+- `annoeva doctor`：检查存量可疑 workdir（相对路径/目录缺失），不自动迁移
+
 ## 报错 webhook 通知（可选）
 在 `~/.annoeva/annoeva.yaml` 中配置 webhook 机器人地址后，项目**首次进入 err 状态**时自动推送告警（含主机名、项目号、出错阶段、日志路径及 stderr 末尾 5 行）：
 
@@ -242,7 +251,7 @@ webhook:
 ## 状态说明
 - **dirstat**: 目录状态 [Y|N] - 项目目录结构是否完整
 - **info**: 信息文件状态 [Y|N] - info.xlsx文件是否存在
-- **data**: 数据状态 [Y|N|err] - 数据准备是否完成
+- **data**: 数据状态 [Y|N] - 数据准备是否完成
 - **autoconf**: 自动配置状态 [Y|N|err] - 自动配置是否成功
 - **pstat**: 进程状态 [run|done|err|-] - 工作脚本执行状态
   - `-`: 待运行

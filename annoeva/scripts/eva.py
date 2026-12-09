@@ -30,7 +30,7 @@ from annoeva._utils import get_annoeva_cron_cmd, decorate_shell
 # Suppress warnings
 warnings.filterwarnings("ignore")
 
-DB_DIR= str(Path.home() / '.annoeva')  # 数据库路径常量
+from annoeva.paths import DB_DIR  # B17: single source of truth
 
 def get_version():
     """Get package version dynamically."""
@@ -182,16 +182,19 @@ def conf_cli() -> None:
               help="Project ID to resubmit")
 @click.option('--worksh', '-w', required=True,
               help="work.sh filepath")  
-def run_cli(projectid: str, worksh: str) -> None:
+@click.option('--force', is_flag=True,
+              help="Skip the per-project execution lock (may truncate a running task's .o/.e logs)")
+def run_cli(projectid: str, worksh: str, force: bool) -> None:
     """run a project's analysis jobs.
     
     Args:
         projectid: sub_projectid of the project to run
         
     This command will run the project's analysis pipeline by executing
-    the work.sh script.
+    the work.sh script. Refuses to run while the project lock is held
+    unless --force is given.
     """
-    run(projectid, worksh)
+    run(projectid, worksh, force=force)
 
 
 @main.command(name="decosh")
