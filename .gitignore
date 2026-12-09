@@ -3,6 +3,9 @@ docs/_build/
 docs/_static/
 docs/_templates/
 
+# Generated posters: one-off deliverables, not repo content
+docs/poster-*.html
+
 # Ignore Python cache and virtual environments
 __pycache__/
 *.py[cod]
