@@ -166,6 +166,7 @@ def test_check_work_stat_notifies_on_run_to_err(monkeypatch, tmp_path):
     project.pstat = "run"
     project.pid = 987654
     db = DummyDB()
+    db.state["pstat"] = "run"  # F2: the guarded UPDATE requires a 'run' row
     monkeypatch.setattr("annoeva.db.project.WORK_STAT_FINALIZE_GRACE_SECONDS", 0)
     monkeypatch.setattr(project, "_process_matches_worksh", lambda pid, worksh: False)
     monkeypatch.setattr(project, "_find_running_worksh_pid", lambda worksh: 0)

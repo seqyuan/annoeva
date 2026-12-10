@@ -12,7 +12,7 @@ class DummyDB:
     def __init__(self):
         self.updates = []
         self.conn = SimpleNamespace(commit=lambda: None)
-        self.cur = SimpleNamespace(execute=lambda *args, **kwargs: None, fetchone=self.fetchone)
+        self.cur = SimpleNamespace(execute=self._execute, fetchone=self.fetchone, rowcount=0)
         self.current_pstat = "run"
         self.state = {"pstat": "-", "autoconf": "N"}
         self.claim_result = None  # None = simulate real atomic claim
@@ -39,6 +39,29 @@ class DummyDB:
 
     def fetchone(self):
         return (self.current_pstat,)
+
+    def _execute(self, sql, params=()):
+        """F2: faithfully emulate the ownership-guarded UPDATEs — conditional
+        on current state, rowcount-reporting. Other statements are no-ops
+        (SELECTs are served by fetchone)."""
+        sql = " ".join(sql.split())
+        self.cur.rowcount = 0
+        if sql == ("UPDATE projects SET pstat = ?, etime = ? "
+                   "WHERE proid = ? AND pstat = 'run'"):
+            if self.state.get("pstat") == "run":
+                value, etime, proid = params
+                self.update_tb_value_sql(proid, "pstat", value)
+                self.update_tb_value_sql(proid, "etime", etime)
+                self.cur.rowcount = 1
+        elif sql == "UPDATE projects SET pstat = '-' WHERE proid = ? AND pstat = 'run'":
+            if self.state.get("pstat") == "run":
+                self.update_tb_value_sql(params[0], "pstat", "-")
+                self.cur.rowcount = 1
+        elif sql == ("UPDATE projects SET autoconf = 'N' "
+                     "WHERE proid = ? AND autoconf = 'running'"):
+            if self.state.get("autoconf") == "running":
+                self.update_tb_value_sql(params[0], "autoconf", "N")
+                self.cur.rowcount = 1
 
 
 def make_project(workdir):
@@ -162,6 +185,7 @@ def test_check_work_stat_marks_err_when_pid_is_missing_without_sign(monkeypatch,
     project.pstat = "run"
     project.pid = 987654
     db = DummyDB()
+    db.state["pstat"] = "run"  # F2: the guarded UPDATE requires a 'run' row
 
     monkeypatch.setattr("annoeva.db.project.WORK_STAT_FINALIZE_GRACE_SECONDS", 0)
     monkeypatch.setattr(project, "_process_matches_worksh", lambda pid, worksh: False)
@@ -218,6 +242,7 @@ def test_check_work_stat_marks_done_when_sign_exists_after_pid_exits(monkeypatch
     project.pstat = "run"
     project.pid = 987654
     db = DummyDB()
+    db.state["pstat"] = "run"  # F2: the guarded UPDATE requires a 'run' row
 
     monkeypatch.setattr(project, "_process_matches_worksh", lambda pid, worksh: False)
     monkeypatch.setattr(project, "_find_running_worksh_pid", lambda worksh: 0)

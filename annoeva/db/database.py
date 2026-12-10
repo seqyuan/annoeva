@@ -37,6 +37,10 @@ class SQLiteDB:
             detect_types=sqlite3.PARSE_DECLTYPES
         )
         self.conn.execute('PRAGMA journal_mode=WAL')  # 启用写入日志模式
+        # F4: WAL still serializes writers; without busy_timeout a second
+        # writer (cron scan / run wrapper / autoconf worker / manual CLI)
+        # fails INSTANTLY with 'database is locked'. Wait up to 5s instead.
+        self.conn.execute('PRAGMA busy_timeout=5000')
         self.cur = self.conn.cursor()
         # B13: idempotent table creation on every connect, so a fresh
         # install works without running `annoeva conf` first.

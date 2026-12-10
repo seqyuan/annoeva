@@ -3,6 +3,7 @@ from pandas import Series, isna
 import glob
 import os
 import shlex
+import socket
 import subprocess
 import sys
 import datetime
@@ -13,7 +14,7 @@ from annoeva._utils import (generate_shell, kill_process_tree,
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf, get_autoconf_timeout
 from annoeva._utils import get_annoeva_argv
-from annoeva.notify import notify_error, dedup_clear
+from annoeva.notify import notify_error, notify_text_dedup, dedup_clear
 
 
 WORK_STAT_FINALIZE_GRACE_SECONDS = 5
@@ -184,10 +185,21 @@ class Project:
                 proc = subprocess.Popen(command, stdout=logf, stderr=logf,
                                         cwd=f'{self.workdir}/{analysis_dir}',
                                         start_new_session=True)
-        except Exception:
-            # release the claim so the next pass can retry
-            sqldb.update_tb_value_sql(self.proid, 'autoconf', 'N')
+        except Exception as e:
+            # Release the claim so the next pass can retry — guarded (F2):
+            # only if this attempt still owns the 'running' claim.
+            sqldb.cur.execute(
+                "UPDATE projects SET autoconf = 'N' "
+                "WHERE proid = ? AND autoconf = 'running'",
+                (self.proid,))
             sqldb.conn.commit()
+            # F1: without this alert the project sits at autoconf='N' and
+            # retries silently forever; stat looks identical to 'about to
+            # start'. Self-repeating: re-alerts hourly while the fault lasts.
+            notify_text_dedup(
+                f"[annoeva 启动失败] host: {socket.gethostname()}\n"
+                f"项目: {self.proid}（autoconf）\n目录: {self.workdir}\n{e}",
+                f'{self.proid}:launch', 3600)
             raise
         self.conf_pid = proc.pid
         self.autoconf = 'running'
@@ -426,10 +438,21 @@ class Project:
                 proc = subprocess.Popen(command, stdout=logf, stderr=logf,
                                         cwd=f'{self.workdir}/{analysis_dir}',
                                         start_new_session=True)
-        except Exception:
-            # Release the claim so the next cron pass can retry.
-            sqldb.update_tb_value_sql(self.proid, 'pstat', '-')
+        except Exception as e:
+            # Release the claim so the next cron pass can retry — guarded
+            # (F2): a concurrent delete/rerun must not be clobbered.
+            sqldb.cur.execute(
+                "UPDATE projects SET pstat = '-' "
+                "WHERE proid = ? AND pstat = 'run'",
+                (self.proid,))
             sqldb.conn.commit()
+            # F1: Analysis/ gone / read-only / quota-full leaves pstat='-'
+            # forever — in stat, byte-identical to 'about to start'. This
+            # self-repeating alert is the only signal (webhook dedup 1h).
+            notify_text_dedup(
+                f"[annoeva 启动失败] host: {socket.gethostname()}\n"
+                f"项目: {self.proid}\n目录: {self.workdir}\n{e}",
+                f'{self.proid}:launch', 3600)
             raise
         self.pid = proc.pid
         self.p_args = ' '.join(command)
@@ -449,6 +472,24 @@ class Project:
         if row is None:
             return self.pstat
         return row[0]
+
+    def _finalize_pstat(self, sqldb: SQLiteDB, value: str, etime: str) -> bool:
+        """F2: ownership-guarded finalization, mirroring check_autoconf_stat.
+
+        UPDATE only while the row still says 'run': a concurrent delete
+        (row gone) or rerun (pstat='-') must not be clobbered, and a
+        vanished row must never fire an err alert. rowcount decides
+        notification — same contract as the autoconf side.
+        """
+        sqldb.cur.execute(
+            "UPDATE projects SET pstat = ?, etime = ? "
+            "WHERE proid = ? AND pstat = 'run'",
+            (value, etime, self.proid))
+        changed = sqldb.cur.rowcount == 1
+        sqldb.conn.commit()
+        if changed:
+            self.pstat = value
+        return changed
 
     def _process_matches_worksh(self, pid: int, worksh: str) -> bool:
         if not pid:
@@ -503,12 +544,9 @@ class Project:
             return
 
         if os.path.isfile(sign):
-            self.pstat = 'done'
             etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
-            sqldb.update_tb_value_sql(self.proid, 'etime', etime)
-            sqldb.conn.commit()
-            dedup_clear(f'{self.proid}:work')  # E5: cron-finalized done too
+            if self._finalize_pstat(sqldb, 'done', etime):
+                dedup_clear(f'{self.proid}:work')  # E5: cron-finalized done too
             return
 
         time.sleep(WORK_STAT_FINALIZE_GRACE_SECONDS)
@@ -518,20 +556,15 @@ class Project:
         if (pid and self._process_matches_worksh(pid, worksh)) or self._find_running_worksh_pid(worksh):
             return
 
-        if os.path.isfile(sign):
-            self.pstat = 'done'
-        else:
-            self.pstat = 'err'
-
+        value = 'done' if os.path.isfile(sign) else 'err'
         etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        sqldb.update_tb_value_sql(self.proid, 'pstat', self.pstat)
-        sqldb.update_tb_value_sql(self.proid, 'etime', etime)
-        sqldb.conn.commit()
-        if self.pstat == 'done':
+        changed = self._finalize_pstat(sqldb, value, etime)
+        if changed and value == 'done':
             dedup_clear(f'{self.proid}:work')  # E5
-        if self.pstat == 'err':
-            # run -> err is by definition a transition (this method only
-            # processes pstat='run'); run() notifies only when IT finalized,
-            # so exactly one of the two paths sends the notification.
+        if changed and value == 'err':
+            # F2: only a real run -> err transition (rowcount==1) notifies.
+            # A deleted row or a concurrent rerun reset is NOT a transition;
+            # run() notifies only when IT finalized, so exactly one of the
+            # two paths sends the notification.
             notify_error(self.proid, self.ptype, self.workdir, 'work', f'{worksh}.e')
         return

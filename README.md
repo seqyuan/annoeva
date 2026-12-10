@@ -91,7 +91,7 @@ annoeva run -p <project_id> -w <worksh_path>
 - `-p/--projectid`: 项目ID
 - `-w/--worksh`: work.sh文件路径
 
-退出码：0 = done（或锁被占用、未执行任何操作）；1 = err。外部调度器可依赖 `annoeva run ... && next-step`。
+退出码：0 = 没有失败（含锁被占用、未执行任何操作）；1 = err。**0 不保证本次跑过**：外部调度器如需“跑过且成功”的语义，不能只依赖退出码（例如 `annoeva run ... && next-step` 在锁被占用时也会推进 next-step）。
 
 **运行逻辑详解：**
 1. **脚本执行**：
@@ -101,8 +101,8 @@ annoeva run -p <project_id> -w <worksh_path>
 2. **状态判断**：
    - 返回码为0且work.sh.sign成功标记已写入时状态为'done'，否则为'err'
 3. **数据库更新**：
-   - 如果项目状态为'run'，更新最终状态和结束时间
-   - 无论项目状态如何，都会记录执行结果
+   - 仅当项目状态为'run'且 pid 属于本次 wrapper（即 cron 启动的运行）时，才写入最终状态和结束时间
+   - 手动执行（如 err 项目修好后直接 `annoeva run`）**不写状态**，会打印“未写入项目状态”提示；正式重跑请用 `annoeva rerun -p <project_id>`
 
 ### 删除项目
 ```bash

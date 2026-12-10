@@ -129,6 +129,7 @@ def update_projects_status() -> None:
         # and pass_end carries duration/count as a performance datapoint.
         pass_t0 = time.time()
         _write_heartbeat('', 'pass_start')
+        errors = 0  # F5: a scan where every project throws must not be green
         
         for i, row in projects.iterrows():
             try:
@@ -147,6 +148,7 @@ def update_projects_status() -> None:
                     _write_heartbeat(row['proid'], phase)
                     step(tbj)
             except Exception as e:
+                errors += 1
                 print(f"Error processing project {row['proid']}: {str(e)}")
                 continue
         _write_heartbeat('', 'pass_end')
@@ -154,7 +156,8 @@ def update_projects_status() -> None:
             with open(HEARTBEAT_PATH) as f:
                 hb = json.load(f)
             hb.update({'projects': int(projects.shape[0]),
-                       'seconds': round(time.time() - pass_t0, 1)})
+                       'seconds': round(time.time() - pass_t0, 1),
+                       'errors': errors})
             tmp = HEARTBEAT_PATH + '.tmp'
             with open(tmp, 'w') as f:
                 json.dump(hb, f)
@@ -381,7 +384,10 @@ def rerun(projectid: str, all: bool) -> bool:
         for suffix in ('.sign', '.o', '.e'):
             try:
                 os.remove(worksh + suffix)
-            except FileNotFoundError:
+            except OSError:
+                # F6: ESTALE/EROFS/EACCES are not 'already gone'. Safe to
+                # continue here: the wrapper re-deletes the sign before
+                # Popen and refuses to run if it still can't (see below).
                 pass
 
         tbj.update_tb_value_sql(projectid, 'pstat', '-')
@@ -525,26 +531,43 @@ def _execute_run(projectid: str, worksh: str) -> str:
     # D11: a stale sign from a previous attempt must never verdict THIS
     # run (under --force two wrappers may overlap; keep the blast radius
     # within the documented risk).
+    sign_error = None
     try:
         os.remove(f'{worksh}.sign')
     except FileNotFoundError:
         pass
+    except OSError as e:
+        # F6: ESTALE/EROFS/EACCES leave the stale sign alive — running now
+        # would let the PREVIOUS attempt's sign verdict THIS run (false
+        # done). Do not execute; fall through to the guarded err
+        # finalization below. A bare early return would leave pstat='run'
+        # + stale sign, and cron's check_work_stat would still judge done.
+        sign_error = e
+        print(f"annoeva: 删除残留 sign 失败（{e}），本次不执行 work.sh")
 
-    # Execute the work script (C16: bash — generated headers are #!/bin/bash
-    # and pipeline templates commonly use bash syntax; dash would crash)
-    with open(f'{worksh}.o', "w") as stdo, open(f'{worksh}.e', "w") as stde:
-        proc = subprocess.Popen(['/bin/bash', worksh], stdout=stdo, stderr=stde)
-        proc.communicate()
-    
-    # Determine execution status
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     pstat = 'err'
-    
-    import time  # Ensure file system updates are settled
-    time.sleep(3)  
-    
-    if proc.returncode == 0 and os.path.isfile(f'{worksh}.sign'):
-        pstat = 'done'
+
+    if sign_error is None:
+        # Execute the work script (C16: bash — generated headers are #!/bin/bash
+        # and pipeline templates commonly use bash syntax; dash would crash)
+        with open(f'{worksh}.o', "w") as stdo, open(f'{worksh}.e', "w") as stde:
+            proc = subprocess.Popen(['/bin/bash', worksh], stdout=stdo, stderr=stde)
+            proc.communicate()
+
+        import time  # Ensure file system updates are settled
+        time.sleep(3)
+
+        if proc.returncode == 0 and os.path.isfile(f'{worksh}.sign'):
+            pstat = 'done'
+    else:
+        # Point the .e (notify_error's log target) at the real cause.
+        try:
+            with open(f'{worksh}.e', 'w') as stde:
+                stde.write(f"annoeva: 无法删除残留 {worksh}.sign（{sign_error}），"
+                           f"本次未执行；请修复文件系统后 annoeva rerun -p {projectid}\n")
+        except OSError:
+            pass
     
     if pstat == 'err':
         print(f'{worksh}.e')
@@ -564,6 +587,11 @@ def _execute_run(projectid: str, worksh: str) -> str:
         )
         finalized = tbj.cur.rowcount == 1
         tbj.conn.commit()
+        if not finalized:
+            # F3: say the truth instead of letting the operator assume the
+            # DB recorded this run (the classic err-project manual rerun).
+            print(f"注意: 本次为手动执行，未写入项目状态（当前 pstat 未变更）；"
+                  f"如需正式重跑请 annoeva rerun -p {projectid}")
         if finalized and pstat == 'done':
             dedup_clear(f'{projectid}:work')  # D1: next err is a new episode
         if finalized and pstat == 'err':
@@ -624,6 +652,11 @@ def _warn_stale_scan() -> None:
         summary = f"最后扫描: {int(age // 60)} 分钟前"
         if 'projects' in hb:
             summary += f" | {hb['projects']} 个项目 | {hb.get('seconds', '?')}s"
+        if hb.get('errors'):
+            # F5: per-project exceptions were only visible in cron stdout;
+            # a systematically failing scan looked like a fast green one.
+            summary += (f" | \033[31merrors: {hb['errors']}"
+                        f"（项目处理异常，见 cron 日志）\033[0m")
         print(summary)
         if age > 3 * SCAN_INTERVAL_SECONDS:
             print(f"\033[31m警告: cron 已 {int(age // 60)} 分钟未成功扫描"
@@ -706,7 +739,13 @@ def stat(projectid: Optional[str], all: bool) -> None:
                 ]
                 
                 if df.shape[0] > 30:
+                    before = df.shape[0]
                     df = df.query('info != "N"')
+                    hidden = before - df.shape[0]
+                    if hidden:
+                        # F7: never hide a just-added project silently.
+                        print(f"（已隐藏 {hidden} 个未上传信息表的项目；"
+                              f"annoeva stat -a 查看全部）")
             
             df = df[['proid', 'ptype', 'dirstat', 'info', 'data', 'autoconf', 'stime', 'etime', 'pstat']]
             
