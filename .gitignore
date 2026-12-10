@@ -3,6 +3,9 @@ docs/_build/
 docs/_static/
 docs/_templates/
 
+# mkdocs-material GitHub Pages build output
+_site/
+
 # Generated posters: one-off deliverables, not repo content
 docs/poster-*.html
 

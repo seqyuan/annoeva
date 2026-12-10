@@ -1,0 +1,75 @@
+# annoeva 文档站点配置（mkdocs-material，架构对齐 aos / ndr）
+# 源文件在 webdocs/（docs/ 已被 Sphinx/readthedocs 占用，两套文档互不干扰）。
+# 构建输出到 _site/（GitHub Pages 部署目录），pages.yml 工作流执行 make docs。
+site_name: annoeva
+site_description: 生信分析流程自动配置与监控系统 —— 每一步的逻辑判断与使用方式
+site_url: https://seqyuan.github.io/annoeva/
+docs_dir: webdocs
+site_dir: _site
+use_directory_urls: false
+
+nav:
+  - 首页: index.md
+  - 入门:
+      - 安装与初始化: install.md
+      - 配置说明: config.md
+      - 状态机与字段: states.md
+  - 命令详解:
+      - addproject 添加项目: commands/addproject.md
+      - stat 状态查询: commands/stat.md
+      - rerun 重跑与 sign 契约: commands/rerun.md
+      - run 执行流程: commands/run.md
+      - autoconf 自动配置: commands/autoconf.md
+      - cron 定时扫描: commands/cron.md
+      - delete 删除项目: commands/delete.md
+      - 辅助命令: commands/misc.md
+  - 运维:
+      - 故障排查: troubleshooting.md
+      - 更新日志: changelog.md
+
+theme:
+  name: material
+  language: zh
+  palette:
+    - scheme: default
+      primary: indigo
+      toggle:
+        icon: material/brightness-7
+        name: 切换到暗色模式
+    - scheme: slate
+      primary: indigo
+      toggle:
+        icon: material/brightness-4
+        name: 切换到亮色模式
+  features:
+    - navigation.top
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.indexes
+    - toc.integrate
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+
+markdown_extensions:
+  - tables
+  - admonition
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+plugins:
+  - search
+
+extra:
+  generator: false

@@ -1,0 +1,49 @@
+name: pages
+
+# GitHub Pages 在「私有仓库」上需要 GitHub Pro/Team/Enterprise。
+# annoeva 当前为私有仓库，故仅保留 workflow_dispatch 手动触发，
+# 避免每次 push main 都失败（与 patternqc 仓库同一处理方式）。
+# 解锁方式（二选一）后，可恢复 push 自动触发：
+#   1) 仓库转公开；或 2) 账号升级到支持私有 Pages 的计划。
+# 并在仓库 Settings → Pages → Source 选择 "GitHub Actions"：
+#   on:
+#     push:
+#       branches: [main]
+#     workflow_dispatch:
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install mkdocs-material
+        run: pip install --quiet mkdocs-material
+      - name: Build site
+        run: make docs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
