@@ -4,7 +4,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 name = "annoeva"
-version = "2.2.6"
+version = "2.2.7"
 description = "A command line utility for managing and executing shell scripts with enhanced logging and formatting"
 authors = ["Yuan Zan <yfinddream@gmail.com>"]
 license = "MIT"
