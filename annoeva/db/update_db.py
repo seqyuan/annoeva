@@ -429,6 +429,7 @@ def rerun(projectid: str, all: bool) -> bool:
         # a fresh failure must alert immediately, not wait out the window.
         dedup_clear(f'{projectid}:work')
         dedup_clear(f'{projectid}:autoconf')
+        dedup_clear(f'{projectid}:launch')  # G3: same D1 "new episode" rule
         return True
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")
@@ -545,7 +546,6 @@ def _execute_run(projectid: str, worksh: str) -> str:
         sign_error = e
         print(f"annoeva: 删除残留 sign 失败（{e}），本次不执行 work.sh")
 
-    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     pstat = 'err'
 
     if sign_error is None:
@@ -555,8 +555,7 @@ def _execute_run(projectid: str, worksh: str) -> str:
             proc = subprocess.Popen(['/bin/bash', worksh], stdout=stdo, stderr=stde)
             proc.communicate()
 
-        import time  # Ensure file system updates are settled
-        time.sleep(3)
+        time.sleep(3)  # let file system updates settle (module-level import)
 
         if proc.returncode == 0 and os.path.isfile(f'{worksh}.sign'):
             pstat = 'done'
@@ -571,7 +570,11 @@ def _execute_run(projectid: str, worksh: str) -> str:
     
     if pstat == 'err':
         print(f'{worksh}.e')
-    
+
+    # G1: etime is the END of the run — compute AFTER communicate(), never
+    # before Popen (a 12h pipeline would otherwise record its start time;
+    # readers: stat's etime column + two-week filter, cleanup's 30d cutoff).
+    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     tbj = SQLiteDB(dbpath=DB_PATH)
     try:
         # Only finalize if this project is still 'run' AND still owned by
@@ -590,8 +593,10 @@ def _execute_run(projectid: str, worksh: str) -> str:
         if not finalized:
             # F3: say the truth instead of letting the operator assume the
             # DB recorded this run (the classic err-project manual rerun).
-            print(f"注意: 本次为手动执行，未写入项目状态（当前 pstat 未变更）；"
-                  f"如需正式重跑请 annoeva rerun -p {projectid}")
+            # G2: cause-agnostic — not-finalized also happens on --force
+            # overlap or a concurrent state change, not only manual runs.
+            print(f"注意: 本次执行结果未写入项目状态（项目状态已变更、行已删除，"
+                  f"或本次为手动执行）；如需正式重跑请 annoeva rerun -p {projectid}")
         if finalized and pstat == 'done':
             dedup_clear(f'{projectid}:work')  # D1: next err is a new episode
         if finalized and pstat == 'err':
