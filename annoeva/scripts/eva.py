@@ -104,6 +104,10 @@ def rerun_cli(projectid: str, all: bool) -> None:
         projectid: Identifier of the project to resubmit
         all: Also reset dirstat/info/data/autoconf for a full re-scan
 
+    Without --all, an existing work.sh.sign marks the project done
+    directly (no kill, no rerun) — the operator handover path. Remove
+    the sign first (or use --all) to force an actual rerun.
+
     Works from any pstat. A running project is identity-verified and
     terminated first; if termination fails the rerun aborts (exit 1).
     """

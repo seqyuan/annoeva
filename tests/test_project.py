@@ -567,7 +567,9 @@ def test_rerun_all_warns_when_go_sign_still_present(monkeypatch, tmp_path, capsy
     assert "info/info.xlsx" in out and "等待重新上传" in out
 
 
-def test_rerun_plain_removes_stale_sign(monkeypatch, tmp_path):
+def test_rerun_plain_with_sign_keeps_done(monkeypatch, tmp_path):
+    """Sign reconcile contract: plain rerun on a signed project is a
+    reconcile, not a reset — done stays done, the sign survives."""
     dbpath = str(tmp_path / "projects.db")
     monkeypatch.setattr(update_db, "DB_PATH", dbpath)
     analysis = tmp_path / "Analysis"
@@ -580,12 +582,21 @@ def test_rerun_plain_removes_stale_sign(monkeypatch, tmp_path):
     db.crt_tb_sql()
     db.insert_tb_sql("P001", "scrna", str(tmp_path))
     db.update_tb_value_sql("P001", "pstat", "done")
+    db.update_tb_value_sql("P001", "etime", "2026-01-01 00:00:00")
     db.update_tb_value_sql("P001", "worksh", str(worksh))
     db.close_db()
 
-    update_db.rerun("P001", all=False)
+    assert update_db.rerun("P001", all=False) is True
 
-    assert not (analysis / "work.sh.sign").exists()
+    assert (analysis / "work.sh.sign").exists()   # never deleted
+    db = SQLiteDB(dbpath=dbpath)
+    try:
+        db.cur.execute("SELECT pstat, etime FROM projects WHERE proid='P001'")
+        pstat, etime = db.cur.fetchone()
+        assert pstat == "done"
+        assert etime == "2026-01-01 00:00:00"    # no-op: nothing rewritten
+    finally:
+        db.close_db()
 
 
 def test_kill_worksh_tree_refuses_unrelated_pid():

@@ -61,12 +61,17 @@ annoeva rerun -p <project_id> [-a]
 - `-p/--projectid`: 需要重运行的项目ID
 - `-a/--all`: 从自动配置开始重新运行，并重置 dirstat/info/data 状态让 cron 重新扫描（可选标志）
 
+**sign 优先规则（不加 `-a` 时）**：rerun 先检查 `Analysis/work.sh.sign`——
+- **sign 存在**：直接判定 `done`（etime 取 sign 的修改时间），**不终止进程、不触发 kill_hook、不删除任何日志、不重跑**。sign 既可以是流程尾部自己写的，也可以是交接班时人为创建的（即使 work.sh 的多步骤尚未跑完、或流程已在别处处理完毕）。项目已是 done 时为空操作。
+- **sign 不存在**：走原有重置路径（pstat='-'），下一轮 cron 重新执行 work.sh。
+- 因此**想真正重跑一个已有 sign 的项目，必须先删除 `work.sh.sign`，或使用 `-a`**。人为补录完成时间请用 `touch -d 'YYYY-MM-DD HH:MM:SS' work.sh.sign` 创建 sign，否则 etime 记为创建时刻。
+
 信息搜集表或数据传错的处理流程（两者机制完全对称）：
 1. 信息表错：删除（或替换）`info/info.xlsx`；数据错：删除 `Filter/GO.sign`，更换数据后重建 GO.sign（数据必须完整就位后再建 sign，系统只检测存在性不校验内容）
 2. 执行 `annoeva rerun -p <project_id> -a`（只删文件不 rerun -a 无效：DB 缓存的 Y 状态不会自动失效）
 3. 项目回到 `-` 等待状态；缺失的文件重新上传后 cron 自动检测并继续分析，无需再次手动操作；未删除的文件（如 info.xlsx 正确时）重扫会自动置回 Y，不必重传
 
-两种 rerun 都会清理上一轮的 `work.sh.sign/.o/.e`，避免旧 sign 文件把失败的重跑误判为 done；运行中的项目会先验证进程身份再终止，防止误杀 pid 复用后的无关进程。项目不存在或进程无法终止时 rerun 中止并返回退出码 1（状态不被重置）。
+`-a` 会清理上一轮的 `work.sh.sign/.o/.e`，避免旧 sign 文件把失败的重跑误判为 done；不加 `-a` 的重置路径只清理 `.o/.e`（sign 此时必不存在）。运行中的项目会先验证进程身份再终止，防止误杀 pid 复用后的无关进程（sign 优先判 done 的分支不终止任何进程）。项目不存在或进程无法终止时 rerun 中止并返回退出码 1（状态不被重置）。
 
 ### work.sh 包装与手动执行 autoconf.sh
 autoconf.sh 的命令链末尾内置了 `annoeva decosh <work.sh>`（幂等包装子命令），因此**即使手动执行 `sh autoconf.sh`，生成的 work.sh 也自带头尾包装**（计时头、成功标记、sign 写入）。旧版本生成的 autoconf.sh 没有此行，`annoeva run` 执行前的幂等自愈会补上包装，两道防线互为备份。也可单独手动调用：`annoeva decosh /path/to/Analysis/work.sh`。

@@ -326,13 +326,23 @@ def rerun(projectid: str, all: bool) -> bool:
     found, or a running process/worker could not be terminated). The CLI
     maps False to exit 1 — same contract as run's err verdict.
 
+    Sign reconcile (maintainer ruling): WITHOUT --all, an existing
+    work.sh.sign is authoritative completion evidence — written by the
+    pipeline tail OR created by an operator during an offline handover
+    (even while steps are still finishing elsewhere). rerun then marks
+    the project 'done' directly (etime = sign mtime): no kill, no
+    kill_hook (must not qdel live jobs), no log deletion, no rerun.
+    To force an actual rerun of a signed project, remove work.sh.sign
+    first or use --all.
+
     With all=True, dirstat/info/data/autoconf are reset to 'N' so the next
     cron pass re-scans them: if info/info.xlsx has been deleted the project
     waits at '-' until a new one is uploaded; if it still exists it is
-    reused (a warning is printed).
-
-    Stale work.sh.sign/.o/.e are removed so a crashed rerun can never be
-    mistaken for 'done' because of a previous run's sign file.
+    reused (a warning is printed). --all is an explicit full rerun: it
+    still removes work.sh.sign/.o/.e so a wrapper dying before
+    _execute_run's own sign cleanup can never let check_work_stat verdict
+    'done' from a previous attempt's sign. The plain (no-sign) reset path
+    removes only .o/.e — the sign is absent by definition there.
     
     Args:
         projectid (str): Unique project identifier to rerun
@@ -353,6 +363,39 @@ def rerun(projectid: str, all: bool) -> bool:
             return False
         project = Project.from_series(project.iloc[0])
         worksh = project.worksh or f'{project.workdir}/Analysis/work.sh'
+
+        # Sign reconcile: BEFORE any kill/hook/delete. A present sign means
+        # "completed" (pipeline tail or operator handover) — marking done
+        # must not terminate a pipeline that is legitimately still
+        # finishing, nor fire the kill_hook (qdel) at live jobs.
+        if not all and os.path.isfile(f'{worksh}.sign'):
+            if project.pstat == 'done':
+                print(f"项目 {projectid} 已为 done（work.sh.sign 存在），无需操作")
+                return True
+            try:
+                etime = datetime.fromtimestamp(
+                    os.path.getmtime(f'{worksh}.sign')).strftime('%Y-%m-%d %H:%M:%S')
+            except OSError:
+                etime = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            tbj.cur.execute(
+                "UPDATE projects SET pstat = 'done', etime = ? "
+                "WHERE proid = ? AND pstat IN ('run', '-', 'err')",
+                (etime, projectid))
+            changed = tbj.cur.rowcount == 1
+            tbj.conn.commit()
+            if not changed:
+                print(f"项目 {projectid} 状态已被并发修改或记录已删除，本次未写入")
+                return False
+            dedup_clear(f'{projectid}:work')
+            print(f"项目 {projectid} 检测到 work.sh.sign，直接判定 done"
+                  f"（etime={etime}）；未终止进程、未删除日志、未重跑")
+            notify_text(
+                f"[annoeva rerun→done] host: {socket.gethostname()}\n"
+                f"项目: {project.proid} ({project.ptype})\n"
+                f"目录: {project.workdir}\n"
+                f"操作: 依据 work.sh.sign 判定 done"
+                f"（pstat: {project.pstat} -> done, etime={etime}）")
+            return True
 
         # G6: the kill is NOT guarded on pstat=='run'. An err/'-' row can
         # still have a LIVE executor: check_work_stat finalizes err when it
@@ -382,8 +425,11 @@ def rerun(projectid: str, all: bool) -> bool:
                 return False
             killed_conf = True
 
-        # Remove stale artifacts from the previous run.
-        for suffix in ('.sign', '.o', '.e'):
+        # Remove stale artifacts from the previous run. Plain rerun keeps
+        # work.sh.sign (absent here by definition — the sign branch above
+        # already consumed it when present); --all is an explicit full
+        # rerun and drops the sign too (stale-sign false-done defense).
+        for suffix in (('.sign', '.o', '.e') if all else ('.o', '.e')):
             try:
                 os.remove(worksh + suffix)
             except OSError:
