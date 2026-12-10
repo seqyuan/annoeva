@@ -9,8 +9,6 @@ import importlib.resources
 from pathlib import Path
 import os
 import sys
-from typing import Optional
-from pathlib import Path
 import yaml
 
 from annoeva.db.database import SQLiteDB
@@ -24,11 +22,13 @@ def personal_config():
     """
     
     os.makedirs(os.path.expanduser(DB_DIR), exist_ok=True)
+    tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
         tbj.crt_tb_sql()  # 确保每次初始化都尝试创建表
     finally:
-        tbj.close_db()  # 确保连接被正确关闭
+        if tbj:
+            tbj.close_db()  # 确保连接被正确关闭；构造失败时不掩盖原始异常
     
 @dataclass
 class cronlist(object):

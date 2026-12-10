@@ -66,7 +66,7 @@ annoeva rerun -p <project_id> [-a]
 2. 执行 `annoeva rerun -p <project_id> -a`（只删文件不 rerun -a 无效：DB 缓存的 Y 状态不会自动失效）
 3. 项目回到 `-` 等待状态；缺失的文件重新上传后 cron 自动检测并继续分析，无需再次手动操作；未删除的文件（如 info.xlsx 正确时）重扫会自动置回 Y，不必重传
 
-两种 rerun 都会清理上一轮的 `work.sh.sign/.o/.e`，避免旧 sign 文件把失败的重跑误判为 done；运行中的项目会先验证进程身份再终止，防止误杀 pid 复用后的无关进程。
+两种 rerun 都会清理上一轮的 `work.sh.sign/.o/.e`，避免旧 sign 文件把失败的重跑误判为 done；运行中的项目会先验证进程身份再终止，防止误杀 pid 复用后的无关进程。项目不存在或进程无法终止时 rerun 中止并返回退出码 1（状态不被重置）。
 
 ### work.sh 包装与手动执行 autoconf.sh
 autoconf.sh 的命令链末尾内置了 `annoeva decosh <work.sh>`（幂等包装子命令），因此**即使手动执行 `sh autoconf.sh`，生成的 work.sh 也自带头尾包装**（计时头、成功标记、sign 写入）。旧版本生成的 autoconf.sh 没有此行，`annoeva run` 执行前的幂等自愈会补上包装，两道防线互为备份。也可单独手动调用：`annoeva decosh /path/to/Analysis/work.sh`。
@@ -91,14 +91,15 @@ annoeva run -p <project_id> -w <worksh_path>
 - `-p/--projectid`: 项目ID
 - `-w/--worksh`: work.sh文件路径
 
+退出码：0 = done（或锁被占用、未执行任何操作）；1 = err。外部调度器可依赖 `annoeva run ... && next-step`。
+
 **运行逻辑详解：**
 1. **脚本执行**：
    - 创建标准输出和错误输出文件（.o和.e文件）
    - 使用 `subprocess.Popen` 执行work.sh脚本
    - 等待脚本执行完成
 2. **状态判断**：
-   - 根据脚本返回码判断执行结果
-   - 返回码为0时状态为'done'，否则为'err'
+   - 返回码为0且work.sh.sign成功标记已写入时状态为'done'，否则为'err'
 3. **数据库更新**：
    - 如果项目状态为'run'，更新最终状态和结束时间
    - 无论项目状态如何，都会记录执行结果
@@ -114,6 +115,7 @@ annoeva delete -p <project_id>
 - 从监控系统中永久删除指定项目
 - 停止对该项目的所有监控活动
 - 从数据库中移除项目记录
+- 运行中的进程无法验证身份或无法终止时，删除中止并返回退出码 1（记录保留，不会让在跑流程失去追踪）
 
 ### 定时任务
 ```bash

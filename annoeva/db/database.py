@@ -3,7 +3,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from annoeva._utils import (kill_worksh_tree, resolve_worksh_pid,
                             kill_autoconf_worker, FAILED)
-from pandas import read_sql, DataFrame
+from pandas import read_sql
 
 VALID_COLUMNS = ['id', 'user', 'proid', 'ptype', 'workdir', 'dirstat',
                  'info', 'data', 'autoconf', 'conf_stde', 'worksh',
@@ -200,12 +200,17 @@ class SQLiteDB:
         self.conn.commit()
         return changed
 
-    def delete_project(self, projectid: str) -> None:
+    def delete_project(self, projectid: str) -> bool:
         """Delete a project record and stop any running processes.
         
         Args:
             projectid (str): Project ID to delete
-            
+
+        Returns:
+            bool: True if the row was deleted; False if not found or a
+            running process/worker could not be terminated (abort — the
+            row is kept so the pipeline never becomes untracked).
+
         Raises:
             sqlite3.Error: If database operation fails
         """
@@ -216,7 +221,7 @@ class SQLiteDB:
             
             if df.shape[0] == 0:
                 print(f"project {projectid} not found")
-                return
+                return False
 
             # B8: kill BEFORE deleting the row — a failed kill must not
             # leave an untracked running pipeline. Hook first (scheduler
@@ -236,15 +241,16 @@ class SQLiteDB:
                 if result == FAILED:
                     print(f"无法终止项目 {projectid} 的运行进程，删除中止"
                           f"（请人工排查 pid {pid}）")
-                    return
+                    return False
             # C20: stop a live autoconf worker before removing the row
             if df.loc[0, "autoconf"] == 'running':
                 if kill_autoconf_worker(projectid) == FAILED:
                     print(f"无法终止项目 {projectid} 的 autoconf worker，删除中止")
-                    return
+                    return False
 
             self.cur.execute("DELETE FROM projects WHERE proid = ?", (projectid,))
             self.conn.commit()
+            return True
             
         except sqlite3.Error as e:
             print(f"Database error: {e}")

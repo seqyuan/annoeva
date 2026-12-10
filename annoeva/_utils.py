@@ -10,10 +10,8 @@ import os
 import shlex
 import shutil
 import sys
-from pathlib import Path
 from typing import Any, Dict
 import psutil
-import os
 import signal
 import time
 # Third-party imports
@@ -488,7 +486,6 @@ def kill_process_tree(pid, sig=signal.SIGTERM):
         # 先终止所有子进程
         for child in children:
             try:
-                child_name = child.name()
                 child_cmd = ' '.join(child.cmdline()) if child.cmdline() else f"PID {child.pid}"
                 child.send_signal(sig)
                 print(f"已发送信号 {sig} 到子进程: {child_cmd}")
@@ -516,7 +513,7 @@ def kill_process_tree(pid, sig=signal.SIGTERM):
         # 等待父进程退出
         try:
             parent.wait(timeout=2)
-            print(f"进程树已成功终止")
+            print("进程树已成功终止")
             return True
         except psutil.TimeoutExpired:
             # 如果超时，强制杀死父进程
@@ -525,7 +522,7 @@ def kill_process_tree(pid, sig=signal.SIGTERM):
                 print(f"强制杀死父进程 PID {pid}")
                 return True
             except psutil.NoSuchProcess:
-                print(f"父进程已退出")
+                print("父进程已退出")
                 return True
                 
     except psutil.NoSuchProcess:

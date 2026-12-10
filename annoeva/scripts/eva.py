@@ -16,7 +16,6 @@ Features:
 import sys
 import warnings
 from typing import Optional
-from pathlib import Path
 import importlib.resources
 import click
 
@@ -78,7 +77,7 @@ def addproject_cli(projectid: Optional[str], pipetype: str, workdir: str) -> Non
 # ------------------------------------------------------------------------------------
 @main.command(name="stat")
 @click.option('--all', '-a', is_flag=True,
-              help="show all prpjects' statistics")
+              help="show all projects' statistics")
 @click.option('--projectid', '-p', default=None,
               help="Project ID to show detailed statistics. If not provided, shows summary for all projects")
 def stat_cli(projectid: Optional[str], all: bool) -> None:
@@ -99,32 +98,36 @@ def stat_cli(projectid: Optional[str], all: bool) -> None:
               help="rerun from autoconf")
 
 def rerun_cli(projectid: str, all: bool) -> None:
-    """Resubmit a project's analysis jobs, if the project stat is not error.
+    """Reset a project so the next cron pass reruns its analysis.
     
     Args:
         projectid: Identifier of the project to resubmit
-        
-    This command will re-run the project's analysis pipeline by executing
-    the work.sh script.
+        all: Also reset dirstat/info/data/autoconf for a full re-scan
+
+    Works from any pstat. A running project is identity-verified and
+    terminated first; if termination fails the rerun aborts (exit 1).
     """
-    rerun(projectid, all)
+    if not rerun(projectid, all):
+        sys.exit(1)
     
     
 
 # ------------------------------------------------------------------------------------
 @main.command(name="delete")
 @click.option('--projectid', '-p', required=True,
-              help="Space-separated list of project IDs to delete")
+              help="Project ID to delete")
 def delete_cli(projectid: str) -> None:
-    """Remove projects from the monitoring system.
+    """Remove a project from the monitoring system.
     
     Args:
-        projectid: Space-separated list of project identifiers to remove
+        projectid: Identifier of the project to remove
         
-    This command permanently removes the specified projects from the
-    annoeva database and stops any ongoing monitoring.
+    This command permanently removes the project from the annoeva
+    database. Running processes are identity-verified and terminated
+    first; if termination fails the delete aborts (exit 1).
     """
-    dele(projectid)
+    if not dele(projectid):
+        sys.exit(1)
 
 # ------------------------------------------------------------------------------------
 @main.command(name="cron")

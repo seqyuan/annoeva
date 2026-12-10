@@ -7,8 +7,6 @@ import socket
 import sqlite3
 import fcntl
 from contextlib import contextmanager
-from pathlib import Path
-from time import sleep
 from typing import Optional
 import subprocess
 from pandas import read_sql
@@ -16,8 +14,7 @@ from annoeva.db import SQLiteDB
 from .project import Project
 from datetime import datetime, timedelta
 from annoeva._utils import (kill_worksh_tree, decorate_shell, _get_yaml_data,
-                            resolve_worksh_pid, kill_autoconf_worker,
-                            KILLED, NOT_RUNNING, FAILED)
+                            resolve_worksh_pid, kill_autoconf_worker, FAILED)
 from annoeva.config.conf import run_kill_hook
 from annoeva.notify import (notify_error, notify_text, notify_text_dedup,
                             _read_log_tail, dedup_clear)
@@ -64,7 +61,6 @@ def _maybe_alert_stall() -> None:
             pass
         if time.time() - last_alert < ALERT_DEDUP_SECONDS:
             return
-        import socket
         sent = notify_text(
             f"[annoeva 停摆告警] host: {socket.gethostname()}\n"
             f"扫描心跳已 {int(age // 60)} 分钟未更新，疑似 cron 扫描挂死\n"
@@ -296,19 +292,24 @@ def addproject(projectid: str, pipetype: str, workdir: str) -> None:
         if tbj:
             tbj.close_db()
 
-def dele(projectid: str) -> None:
+def dele(projectid: str) -> bool:
     """Delete a project from the database.
     
     Args:
         projectid (str): Unique project identifier to delete
-        
+
+    Returns:
+        bool: True if the row was deleted; False if the project was not
+        found or a running process could not be terminated (abort). The
+        CLI maps False to exit 1 so external scripts can detect refusal.
+
     Raises:
         sqlite3.Error: If database operation fails
     """
     tbj = None
     try:
         tbj = SQLiteDB(dbpath=DB_PATH)
-        tbj.delete_project(projectid)
+        return tbj.delete_project(projectid)
     except sqlite3.Error as e:
         print(f"Failed to delete project: {e}")
         raise
@@ -316,8 +317,12 @@ def dele(projectid: str) -> None:
         if tbj:
             tbj.close_db()
 
-def rerun(projectid: str, all: bool) -> None:
+def rerun(projectid: str, all: bool) -> bool:
     """Reset a project's status to allow rerunning.
+
+    Returns True on a completed reset, False when aborted (project not
+    found, or a running process/worker could not be terminated). The CLI
+    maps False to exit 1 — same contract as run's err verdict.
 
     With all=True, dirstat/info/data/autoconf are reset to 'N' so the next
     cron pass re-scans them: if info/info.xlsx has been deleted the project
@@ -333,8 +338,9 @@ def rerun(projectid: str, all: bool) -> None:
     Raises:
         sqlite3.Error: If database operation fails
     """
-    tbj = SQLiteDB(dbpath=DB_PATH)
+    tbj = None
     try:
+        tbj = SQLiteDB(dbpath=DB_PATH)
         query = '''
             SELECT * FROM projects 
             WHERE proid = ?
@@ -342,7 +348,7 @@ def rerun(projectid: str, all: bool) -> None:
         project = read_sql(query, con=tbj.conn, params=(projectid,))
         if project.shape[0] == 0:
             print(f"Project {projectid} not found")
-            return
+            return False
         project = Project.from_series(project.iloc[0])
         worksh = project.worksh or f'{project.workdir}/Analysis/work.sh'
 
@@ -361,14 +367,14 @@ def rerun(projectid: str, all: bool) -> None:
             if result == FAILED:
                 print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
                       f"（请人工排查 pid {project.pid}）")
-                return
+                return False
         # C20: a live autoconf worker must not keep writing into a reset
         # project directory.
         killed_conf = False
         if project.autoconf == 'running':
             if kill_autoconf_worker(projectid) == FAILED:
                 print(f"无法终止项目 {projectid} 的 autoconf worker，rerun 中止")
-                return
+                return False
             killed_conf = True
 
         # Remove stale artifacts from the previous run.
@@ -417,11 +423,13 @@ def rerun(projectid: str, all: bool) -> None:
         # a fresh failure must alert immediately, not wait out the window.
         dedup_clear(f'{projectid}:work')
         dedup_clear(f'{projectid}:autoconf')
+        return True
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")
         raise
     finally:
-        tbj.close_db()
+        if tbj:
+            tbj.close_db()
         
         
 def autoconf_worker(projectid: str, retry: bool = False, force: bool = False) -> None:
@@ -690,7 +698,10 @@ def stat(projectid: Optional[str], all: bool) -> None:
                     pd.isna(df['etime'])
                     | (df['etime'] == '')
                     | pd.to_datetime(df['etime'], errors='coerce').ge(
-                        pd.Timestamp.now() - pd.Timedelta(weeks=2)
+                        # DateOffset, NOT Timedelta: numpy>=2.5 deprecates
+                        # the generic timedelta unit pandas uses internally
+                        # (future error); DateOffset is unaffected.
+                        pd.Timestamp.now() - pd.DateOffset(weeks=2)
                     )
                 ]
                 
