@@ -53,9 +53,24 @@ class DummyDB:
                 self.update_tb_value_sql(proid, "pstat", value)
                 self.update_tb_value_sql(proid, "etime", etime)
                 self.cur.rowcount = 1
-        elif sql == "UPDATE projects SET pstat = '-' WHERE proid = ? AND pstat = 'run'":
+        elif sql == ("UPDATE projects SET pstat = '-' WHERE proid = ? AND pstat = 'run'"):
             if self.state.get("pstat") == "run":
                 self.update_tb_value_sql(params[0], "pstat", "-")
+                self.cur.rowcount = 1
+        elif sql == ("UPDATE projects SET pid = ? WHERE proid = ? AND pstat = 'run'"):
+            # H3: guarded pid adoption in check_work_stat
+            if self.state.get("pstat") == "run":
+                self.update_tb_value_sql(params[1], "pid", params[0])
+                self.cur.rowcount = 1
+        elif sql == ("UPDATE projects SET pid = ?, p_args = ?, worksh = ?, stime = ? "
+                     "WHERE proid = ? AND pstat = 'run'"):
+            # H5: guarded launch recording in at_sh_v2
+            if self.state.get("pstat") == "run":
+                pid, p_args, worksh, stime, proid = params
+                self.update_tb_value_sql(proid, "pid", pid)
+                self.update_tb_value_sql(proid, "p_args", p_args)
+                self.update_tb_value_sql(proid, "worksh", worksh)
+                self.update_tb_value_sql(proid, "stime", stime)
                 self.cur.rowcount = 1
         elif sql == ("UPDATE projects SET autoconf = 'N' "
                      "WHERE proid = ? AND autoconf = 'running'"):
@@ -205,6 +220,7 @@ def test_check_work_stat_keeps_run_when_matching_work_process_exists(monkeypatch
     project.pstat = "run"
     project.pid = 987654
     db = DummyDB()
+    db.state["pstat"] = "run"  # H3: the guarded pid adoption needs a 'run' row
 
     monkeypatch.setattr(project, "_process_matches_worksh", lambda pid, worksh: False)
     monkeypatch.setattr(project, "_find_running_worksh_pid", lambda worksh: 1234)
@@ -277,7 +293,7 @@ def test_at_sh_v2_does_not_launch_when_claim_fails(monkeypatch, tmp_path):
     assert db.updates == []
 
 
-def test_at_sh_v2_releases_claim_when_popen_fails(monkeypatch, tmp_path):
+def test_at_sh_v2_launch_failure_is_err(monkeypatch, tmp_path):
     analysis_dir = tmp_path / "Analysis"
     analysis_dir.mkdir()
     (analysis_dir / "work.sh").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -293,7 +309,8 @@ def test_at_sh_v2_releases_claim_when_popen_fails(monkeypatch, tmp_path):
         make_project(tmp_path).at_sh_v2(db)
 
     updates = dict((name, value) for _, name, value in db.updates)
-    assert updates["pstat"] == "-"  # claim released for the next cron pass
+    assert updates["pstat"] == "err"  # G7: launch failure -> err, no auto-retry
+    assert updates["etime"]
 
 
 def _run_autoconf_with_script(monkeypatch, tmp_path, script_body):

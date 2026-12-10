@@ -64,9 +64,9 @@ def test_rerun_clears_dedup_so_new_failure_alerts(monkeypatch, tmp_path):
 
     assert notify.notify_error("P1", "scrna", str(tmp_path), "work", "/no/log") is True
     assert notify.notify_error("P1", "scrna", str(tmp_path), "work", "/no/log") is False
-    update_db.rerun("P1", all=False)  # new attempt
+    update_db.rerun("P1", all=False)  # new attempt (also sends a rerun audit notice, G8)
     assert notify.notify_error("P1", "scrna", str(tmp_path), "work", "/no/log") is True
-    assert len(sent) == 2
+    assert len(sent) == 3  # 2 err alerts + 1 rerun audit notification (G8)
 
 
 def test_done_clears_dedup(monkeypatch, tmp_path):

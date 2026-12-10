@@ -13,7 +13,6 @@ import psutil
 import pytest
 
 import annoeva
-from annoeva import paths
 from annoeva.db import update_db
 from annoeva.db.database import SQLiteDB
 from annoeva.config import conf as conf_mod
@@ -73,15 +72,6 @@ def test_cron_runs_on_matching_node(monkeypatch, tmp_path):
     with open(update_db.CONF_PATH, "w") as f:
         f.write(f"cronnode: {socket.gethostname()}\n")
     update_db.cron(1)  # empty fresh DB, must not raise/exit
-
-
-def test_nfs_warning(monkeypatch, capsys):
-    import sys
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
-    monkeypatch.setattr(paths, "fs_type", lambda p: "nfs4")
-    paths.warn_if_network_fs()
-    out = capsys.readouterr().out
-    assert "网络文件系统" in out and "ANNOEVA_HOME" in out
 
 
 # ---------------------------------------------------------------------------

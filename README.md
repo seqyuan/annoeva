@@ -220,7 +220,7 @@ annoeva conf
 - 自动配置路径映射表
 
 集群环境建议：
-- `ANNOEVA_HOME` 环境变量可改指存储域（默认 `~/.annoeva`）；home 在 NFS 上时**强烈建议指向节点本地盘**（SQLite WAL 与文件锁在网络文件系统上不可靠，启动时会打印警告）
+- `ANNOEVA_HOME` 环境变量可改指存储域（默认 `~/.annoeva`）；存储域应位于可靠的本地文件系统（SQLite WAL 与文件锁依赖本地盘语义，是否满足由部署方自行保证，软件不做运行时检查）
 - `cronnode` 配置限制 cron 只在指定节点执行（人工 stat/rerun/delete 不受限）
 - `autoconf_timeout_seconds`（默认 600）：autoconf 超时判 err 并告警
 - `kill_hook: {scrna: /path/hook.sh}`：rerun/delete 终止本地进程前先调用钩子（入参 proid workdir pid），用于 qdel 等调度器侧清理；钩子失败仅警告不阻断本地 kill

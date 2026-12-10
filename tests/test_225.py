@@ -221,25 +221,34 @@ def test_f2_sign_done_deleted_row_no_resurrection(monkeypatch, tmp_path, no_slee
         db.close_db()
 
 
-# ---------------------------------------------------------------- F1
-def test_f1_launch_failure_alerts_once_per_hour(monkeypatch, tmp_path):
+# ---------------------------------------------------------------- F1 / G7
+def test_f1_launch_failure_is_err_no_retry(monkeypatch, tmp_path):
+    """G7 (maintainer ruling): work-side launch failure -> err, no self-heal.
+    err leaves the scan set, so a second pass is a no-op and alerts once."""
     dbpath = str(tmp_path / "projects.db")
     _seed(dbpath)                                    # workdir=tmp_path, no Analysis/
     sent = []
     monkeypatch.setattr(notify_mod, "notify_text",
                         lambda text, *a, **k: sent.append(text) or True)
 
-    for _ in range(3):                               # three failing cron passes
-        pro, db = _load(dbpath)
-        try:
-            with pytest.raises(FileNotFoundError):
-                pro.at_sh_v2(db)
-        finally:
-            db.close_db()
-        assert _read(dbpath, "pstat") == "-"         # claim released every time
+    pro, db = _load(dbpath)
+    try:
+        with pytest.raises(FileNotFoundError):
+            pro.at_sh_v2(db)
+    finally:
+        db.close_db()
+    assert _read(dbpath, "pstat") == "err"           # G7: not '-', no auto-retry
+    assert _read(dbpath, "etime")                    # end time recorded
+    assert len(sent) == 1 and "启动失败" in sent[0] and "P1" in sent[0]
 
-    assert len(sent) == 1                            # dedup: hourly, not per-pass
-    assert "启动失败" in sent[0] and "P1" in sent[0]
+    # err is outside the scan set (run/'-'): the next pass does nothing.
+    pro2, db2 = _load(dbpath)
+    try:
+        pro2.at_sh_v2(db2)                           # early return, no raise
+    finally:
+        db2.close_db()
+    assert _read(dbpath, "pstat") == "err"
+    assert len(sent) == 1                            # no second alert
 
 
 def test_f1_autoconf_launch_failure_alerts_and_releases(monkeypatch, tmp_path):

@@ -9,8 +9,9 @@ import sys
 import datetime
 import time
 import psutil
-from annoeva._utils import (generate_shell, kill_process_tree,
+from annoeva._utils import (generate_shell, kill_process_tree, kill_worksh_tree,
                             cmdline_matches_worksh, cmdline_matches_autoconf)
+from annoeva._utils import NOT_RUNNING
 from .database import SQLiteDB
 from annoeva.config.conf import get_config_autoconf, get_autoconf_timeout
 from annoeva._utils import get_annoeva_argv
@@ -439,16 +440,14 @@ class Project:
                                         cwd=f'{self.workdir}/{analysis_dir}',
                                         start_new_session=True)
         except Exception as e:
-            # Release the claim so the next cron pass can retry — guarded
-            # (F2): a concurrent delete/rerun must not be clobbered.
-            sqldb.cur.execute(
-                "UPDATE projects SET pstat = '-' "
-                "WHERE proid = ? AND pstat = 'run'",
-                (self.proid,))
-            sqldb.conn.commit()
-            # F1: Analysis/ gone / read-only / quota-full leaves pstat='-'
-            # forever — in stat, byte-identical to 'about to start'. This
-            # self-repeating alert is the only signal (webhook dedup 1h).
+            # G7 (maintainer ruling): a work-side launch failure is err, NOT
+            # '-' — no self-heal / auto-retry (unlike autoconf, which keeps
+            # retrying from 'N'). err leaves the scan set (run/'-'), so this
+            # alerts once per episode and the operator must rerun after
+            # fixing the cause; rerun clears :launch (G3). Guarded run->err
+            # (F2) so a concurrent delete/rerun is never clobbered.
+            etime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            self._finalize_pstat(sqldb, 'err', etime)
             notify_text_dedup(
                 f"[annoeva 启动失败] host: {socket.gethostname()}\n"
                 f"项目: {self.proid}\n目录: {self.workdir}\n{e}",
@@ -459,12 +458,34 @@ class Project:
         self.worksh = worksh
         self.stime = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         self.pstat = 'run'
-        
-        sqldb.update_tb_value_sql(self.proid, 'pid', self.pid)
-        sqldb.update_tb_value_sql(self.proid, 'p_args', self.p_args)
-        sqldb.update_tb_value_sql(self.proid, 'worksh', self.worksh)
-        sqldb.update_tb_value_sql(self.proid, 'stime', self.stime)
+
+        # H5: record the launch GUARDED on the claim still being ours. A
+        # concurrent rerun can reset pstat to '-' inside this window (it
+        # spans open()+Popen — tens of ms on NFS); writing pid/stime blindly
+        # then produced the self-contradictory row pstat='-' with pid/stime
+        # set, i.e. a live wrapper the scan will never examine (it only
+        # tracks pstat='run'), and the next pass would spawn a second one.
+        sqldb.cur.execute(
+            "UPDATE projects SET pid = ?, p_args = ?, worksh = ?, stime = ? "
+            "WHERE proid = ? AND pstat = 'run'",
+            (self.pid, self.p_args, self.worksh, self.stime, self.proid))
+        claimed = sqldb.cur.rowcount == 1
         sqldb.conn.commit()
+        if not claimed:
+            # The decision that justified this launch was revoked
+            # mid-flight: this wrapper must not survive as an untracked
+            # orphan. Kill it (its own session group, identity verified).
+            print(f"{self.proid} 启动期间状态已被重置，终止本次派生的进程 {self.pid}")
+            result = kill_worksh_tree(self.pid, worksh)
+            if result == NOT_RUNNING and proc.poll() is None:
+                # A just-forked child can be missed by the identity scan.
+                # It is OUR child, so terminate it directly.
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+            return
 
     def _get_current_pstat(self, sqldb: SQLiteDB) -> str:
         sqldb.cur.execute("SELECT pstat FROM projects WHERE proid = ?", (self.proid,))
@@ -538,8 +559,15 @@ class Project:
         running_pid = self._find_running_worksh_pid(worksh)
         if running_pid:
             if running_pid != pid:
-                self.pid = running_pid
-                sqldb.update_tb_value_sql(self.proid, 'pid', self.pid)
+                # H3: same ownership guard as every other write. A stale
+                # snapshot must not stamp a pid onto a row that rerun has
+                # already reset to '-' (that produced pstat='-' + pid, the
+                # self-contradictory state an operator cannot interpret).
+                sqldb.cur.execute(
+                    "UPDATE projects SET pid = ? WHERE proid = ? AND pstat = 'run'",
+                    (running_pid, self.proid))
+                if sqldb.cur.rowcount == 1:
+                    self.pid = running_pid
                 sqldb.conn.commit()
             return
 

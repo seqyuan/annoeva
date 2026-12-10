@@ -20,7 +20,7 @@ from annoeva.notify import (notify_error, notify_text, notify_text_dedup,
                             _read_log_tail, dedup_clear)
 from annoeva.paths import (DB_PATH, LOCK_PATH, CONF_PATH, HEARTBEAT_PATH,
                            ALERT_STATE_PATH, LOCKS_DIR, ARCHIVE_DIR,
-                           SCAN_INTERVAL_SECONDS, warn_if_network_fs)
+                           SCAN_INTERVAL_SECONDS)
 import pandas as pd
 
 # D3: must exceed the scan period — a heartbeat one period old is normal
@@ -238,7 +238,6 @@ def cron(mode: int) -> None:
     if mode not in (1, 2):
         print("mode should be 1 or 2")
         sys.exit(1)
-    warn_if_network_fs()
     if not _check_cronnode():
         sys.exit(1)
     if mode == 1:
@@ -355,22 +354,25 @@ def rerun(projectid: str, all: bool) -> bool:
         project = Project.from_series(project.iloc[0])
         worksh = project.worksh or f'{project.workdir}/Analysis/work.sh'
 
-        if project.pstat == 'run':
-            # D6: the hook's real contract is (proid, workdir) — pid is a
-            # HINT. Call it unconditionally: after a node reboot there is
-            # no local process, but SGE jobs may still be burning hours
-            # (the exact B8 orphan scenario).
-            verified = resolve_worksh_pid(project.pid, worksh)
-            # E2: 'no local process' is the EMPTY STRING, never 0 —
-            # `kill 0` signals the caller's whole process group, so a hook
-            # writing `kill -TERM $3` would kill annoeva itself.
-            run_kill_hook(project.ptype, project.proid, project.workdir,
-                          verified if verified else '')
-            result = kill_worksh_tree(project.pid, worksh)
-            if result == FAILED:
-                print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
-                      f"（请人工排查 pid {project.pid}）")
-                return False
+        # G6: the kill is NOT guarded on pstat=='run'. An err/'-' row can
+        # still have a LIVE executor: check_work_stat finalizes err when it
+        # cannot verify a hung wrapper (NFS/quota D-state), so 'err' does not
+        # imply 'no process'. Guarding on 'run' skipped the kill and orphaned
+        # it (state reset to '-', process alive). The identity-verified
+        # three-state kill is safe to attempt unconditionally — NOT_RUNNING
+        # when nothing matches.
+        # D6: hook contract is (proid, workdir); pid is a HINT — call it
+        # unconditionally (SGE orphans outlive local procs after a reboot).
+        verified = resolve_worksh_pid(project.pid, worksh)
+        # E2: '' not 0 — `kill 0` signals annoeva's own group; REFUSED(-1)
+        # is not a pid hint either.
+        run_kill_hook(project.ptype, project.proid, project.workdir,
+                      verified if verified and verified > 0 else '')
+        result = kill_worksh_tree(project.pid, worksh)
+        if result == FAILED:
+            print(f"无法终止项目 {projectid} 的运行进程，rerun 中止"
+                  f"（请人工排查 pid {project.pid}）")
+            return False
         # C20: a live autoconf worker must not keep writing into a reset
         # project directory.
         killed_conf = False
@@ -430,6 +432,17 @@ def rerun(projectid: str, all: bool) -> bool:
         dedup_clear(f'{projectid}:work')
         dedup_clear(f'{projectid}:autoconf')
         dedup_clear(f'{projectid}:launch')  # G3: same D1 "new episode" rule
+        # G8: rerun is a deliberate on-call intervention — leave an audit
+        # trail on the webhook (who/what/which mode/prior state). Best-effort:
+        # notify_text never raises and skips when no webhook is configured,
+        # so it can never break or delay rerun. Only successful reruns notify;
+        # an abort (kill FAILED / not found) took no action, so stays silent.
+        notify_text(
+            f"[annoeva rerun] host: {socket.gethostname()}\n"
+            f"项目: {project.proid} ({project.ptype})\n"
+            f"目录: {project.workdir}\n"
+            f"操作: {'全量重跑 (--all)' if all else '重置运行'}"
+            f"（pstat: {project.pstat} -> -）")
         return True
     except sqlite3.Error as e:
         print(f"Failed to reset project status: {e}")

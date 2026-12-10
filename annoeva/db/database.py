@@ -231,21 +231,24 @@ class SQLiteDB:
             # leave an untracked running pipeline. Hook first (scheduler
             # side), then identity-checked local kill.
             pid = df.loc[0, "pid"]
-            if df.loc[0, "pstat"] == 'run':
-                worksh = df.loc[0, "worksh"] or f"{df.loc[0, 'workdir']}/Analysis/work.sh"
-                # lazy import: conf imports this module (avoid cycle)
-                from annoeva.config.conf import run_kill_hook
-                # D6: hook contract is (proid, workdir); pid is a hint.
-                # Call unconditionally — SGE orphans outlive local procs.
-                verified = resolve_worksh_pid(pid, worksh)
-                # E2: '' not 0 — `kill 0` would signal annoeva's own group
-                run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"],
-                              verified if verified else '')
-                result = kill_worksh_tree(pid, worksh)
-                if result == FAILED:
-                    print(f"无法终止项目 {projectid} 的运行进程，删除中止"
-                          f"（请人工排查 pid {pid}）")
-                    return False
+            # G6: kill is NOT guarded on pstat=='run' — an err row may still
+            # have a live (hung) executor; skipping the kill would delete the
+            # row and leave an UNTRACKED orphan. Three-state kill is safe to
+            # attempt unconditionally (NOT_RUNNING when nothing matches).
+            worksh = df.loc[0, "worksh"] or f"{df.loc[0, 'workdir']}/Analysis/work.sh"
+            # lazy import: conf imports this module (avoid cycle)
+            from annoeva.config.conf import run_kill_hook
+            # D6: hook contract is (proid, workdir); pid is a hint.
+            verified = resolve_worksh_pid(pid, worksh)
+            # E2: '' not 0 — `kill 0` would signal annoeva's own group;
+            # REFUSED(-1) is not a pid hint either.
+            run_kill_hook(df.loc[0, "ptype"], projectid, df.loc[0, "workdir"],
+                          verified if verified and verified > 0 else '')
+            result = kill_worksh_tree(pid, worksh)
+            if result == FAILED:
+                print(f"无法终止项目 {projectid} 的运行进程，删除中止"
+                      f"（请人工排查 pid {pid}）")
+                return False
             # C20: stop a live autoconf worker before removing the row
             if df.loc[0, "autoconf"] == 'running':
                 if kill_autoconf_worker(projectid) == FAILED:

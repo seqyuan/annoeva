@@ -328,11 +328,12 @@ def cmdline_matches_autoconf(cmdline, proid) -> bool:
 
 
 def resolve_worksh_pid(pid, worksh: str) -> int:
-    """Return the identity-verified pid running worksh, or 0.
+    """Return the identity-verified pid running worksh, 0, or REFUSED(-1).
 
     Checks the recorded pid first (refuses reused pids), then scans the
-    process table. AccessDenied on the recorded pid refuses (returns 0
-    with a message) rather than risking an unrelated kill.
+    process table. 0 = no executor found (safe to reset). REFUSED = the
+    recorded pid exists but could not be verified (AccessDenied) — the
+    caller must treat this as 'may be running, abort', NOT 'not running'.
     """
     target = None
     try:
@@ -350,7 +351,7 @@ def resolve_worksh_pid(pid, worksh: str) -> int:
             pass
         except psutil.AccessDenied:
             print(f"无法验证 pid {pid} 身份，拒绝 kill")
-            return 0
+            return REFUSED
 
     if target is None:
         for proc in psutil.process_iter(['pid', 'cmdline']):
@@ -369,6 +370,10 @@ def resolve_worksh_pid(pid, worksh: str) -> int:
 KILLED = 'killed'
 NOT_RUNNING = 'not_running'
 FAILED = 'failed'
+# G6: resolve_worksh_pid sentinel — a recorded pid EXISTS but its identity
+# could not be verified (AccessDenied). Distinct from 0 ('no executor'),
+# so kill_worksh_tree maps it to FAILED (abort), never NOT_RUNNING (proceed).
+REFUSED = -1
 
 
 def _kill_verified(target: int, matches, sig=signal.SIGTERM) -> str:
@@ -431,6 +436,8 @@ def kill_worksh_tree(pid, worksh: str, sig=signal.SIGTERM) -> str:
         print("worksh 路径为空，无法验证进程身份，拒绝 kill")
         return FAILED
     target = resolve_worksh_pid(pid, worksh)
+    if target == REFUSED:
+        return FAILED  # G6: could not verify ≠ not running; abort, don't orphan
     if not target:
         return NOT_RUNNING
     return _kill_verified(target, lambda cmd, proc: cmdline_matches_worksh(cmd, worksh, proc), sig)

@@ -72,20 +72,9 @@ def test_stat_shows_scan_summary(monkeypatch, tmp_path, capsys):
 
 
 # ---------------------------------------------------------------------------
-# D9: NFS warning reaches the cron side via webhook
+# D9's NFS warning was removed on the maintainer's ruling (storage layout
+# is an operator decision); its test is retired with the mechanism.
 # ---------------------------------------------------------------------------
-
-
-def test_nfs_warning_notifies_on_cron_side(monkeypatch, tmp_path):
-    import sys
-    monkeypatch.setattr(sys.stdout, "isatty", lambda: False, raising=False)
-    monkeypatch.setattr(paths, "fs_type", lambda p: "nfs4")
-    sent = []
-    monkeypatch.setattr(notify, "notify_text_dedup",
-                        lambda text, key, win: sent.append((text, key)) or True)
-    paths.warn_if_network_fs()
-    assert len(sent) == 1
-    assert sent[0][1] == "nfs_home" and "网络文件系统" in sent[0][0]
 
 
 # ---------------------------------------------------------------------------
