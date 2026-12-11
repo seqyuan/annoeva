@@ -1,16 +1,10 @@
 name: pages
 
-# GitHub Pages 在「私有仓库」上需要 GitHub Pro/Team/Enterprise。
-# annoeva 当前为私有仓库，故仅保留 workflow_dispatch 手动触发，
-# 避免每次 push main 都失败（与 patternqc 仓库同一处理方式）。
-# 解锁方式（二选一）后，可恢复 push 自动触发：
-#   1) 仓库转公开；或 2) 账号升级到支持私有 Pages 的计划。
-# 并在仓库 Settings → Pages → Source 选择 "GitHub Actions"：
-#   on:
-#     push:
-#       branches: [main]
-#     workflow_dispatch:
+# 仓库已转公开（2026-12-10），GitHub Pages 可用，恢复 push 自动触发。
+# Settings → Pages → Source 已设为 GitHub Actions（build_type=workflow）。
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
