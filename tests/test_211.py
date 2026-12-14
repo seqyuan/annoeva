@@ -198,21 +198,21 @@ def test_hook_called_with_empty_pid_when_no_local_process(monkeypatch, tmp_path)
 
 
 # ---------------------------------------------------------------------------
-# D7: getsize race must not skip the project's remaining phases
+# D7: an isfile race must not skip the project's remaining phases
 # ---------------------------------------------------------------------------
 
 
-def test_check_info_survives_getsize_race(monkeypatch, tmp_path):
+def test_check_info_survives_isfile_race(monkeypatch, tmp_path):
     infodir = tmp_path / "info"
     infodir.mkdir()
     (infodir / "info.xlsx").write_bytes(b"data")
     project = make_project(tmp_path)
     project.info = "N"
 
-    def racing_getsize(path):
-        raise FileNotFoundError(path)
+    def racing_isfile(path):
+        raise OSError(path)
 
-    monkeypatch.setattr("annoeva.db.project.os.path.getsize", racing_getsize)
+    monkeypatch.setattr("annoeva.db.project.os.path.isfile", racing_isfile)
     db = DummyDB()
     project.check_info(db)  # must not raise
     assert db.updates == []

@@ -64,7 +64,7 @@ annoeva stat -p <proid>     # 看 dirstat/info/data/autoconf 哪一环是 N
 | 卡点 | 原因 | 处理 |
 |---|---|---|
 | `dirstat=N` | 缺 info/ Filter/ Analysis/ 之一（注意大小写） | 补目录 |
-| `info=N` | info.xlsx 不存在或 **0 字节**（上传中） | 等上传完成 / 重传 |
+| `info=N` | info/info.xlsx 不存在（不校验内容） | 放入文件 / 特殊项目用 `touch` 建占位文件 |
 | `data=N` | Filter/GO.sign 不存在 | 数据就位后创建 sign |
 | `autoconf=err` | 配置程序失败，每 18 分钟自动重试 | `stat -p` 看 autoconf.sh.e 尾部与最近尝试时间 |
 | `autoconf=running` 很久 | worker 挂死 | 看 conf_pid 是否存活、wrapper.log |

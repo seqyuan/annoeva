@@ -257,23 +257,30 @@ def test_rerun_proceeds_when_pid_reused_by_unrelated(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# C18: 0-byte info.xlsx is an upload in progress
+# C18 (v2.3.1: size>0 gate removed — existence only)
 # ---------------------------------------------------------------------------
 
 
-def test_check_info_rejects_zero_byte(tmp_path):
+def test_check_info_is_existence_only(tmp_path):
+    """A 0-byte placeholder counts as ready: projects that need no info sheet
+    must be able to `touch info/info.xlsx` and be picked up."""
     infodir = tmp_path / "info"
     infodir.mkdir()
-    infofile = infodir / "info.xlsx"
-    infofile.write_bytes(b"")
+    (infodir / "info.xlsx").write_bytes(b"")
+    project = make_project(tmp_path)
+    project.info = "N"
+    db = DummyDB()
+    project.check_info(db)
+    assert dict((n, v) for _, n, v in db.updates)["info"] == "Y"
+
+
+def test_check_info_missing_file_stays_n(tmp_path):
+    (tmp_path / "info").mkdir()
     project = make_project(tmp_path)
     project.info = "N"
     db = DummyDB()
     project.check_info(db)
     assert db.updates == []  # still N
-    infofile.write_bytes(b"real xlsx bytes")
-    project.check_info(db)
-    assert dict((n, v) for _, n, v in db.updates)["info"] == "Y"
 
 
 # ---------------------------------------------------------------------------

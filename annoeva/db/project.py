@@ -128,12 +128,14 @@ class Project:
         if self.info == 'Y':
             return
         path = f'{self.workdir}/{infofile}'
-        # C18: a 0-byte file is an upload in progress, not a usable table.
-        # (Partial >0-byte uploads self-heal via the err-retry semantics.)
-        # D7: isfile/getsize race against rm+re-upload must not skip the
-        # project's remaining phases for a whole cycle.
+        # Existence-only, by design: annoeva never parses the table (autoconf
+        # does), and some projects legitimately carry no info sheet — an empty
+        # placeholder must therefore count as ready (C18's size>0 gate was
+        # removed in v2.3.1 for exactly this case).
+        # D7: an isfile/stat race against rm+re-upload must not raise and
+        # skip the project's remaining phases for a whole cycle.
         try:
-            usable = os.path.isfile(path) and os.path.getsize(path) > 0
+            usable = os.path.isfile(path)
         except OSError:
             usable = False
         if usable:

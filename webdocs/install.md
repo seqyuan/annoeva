@@ -22,7 +22,7 @@ annoeva version
 ```text
 <workdir>/
 ├── info/
-│   └── info.xlsx      ← 客户信息搜集表（存在且 >0 字节才算就位）
+│   └── info.xlsx      ← 客户信息搜集表（只检测存在性，可以是 0 字节占位文件）
 ├── Filter/
 │   └── GO.sign        ← 数据就绪标记（只检测存在性，不校验内容）
 └── Analysis/          ← autoconf.sh / work.sh / 日志 / sign 都在这里生成
@@ -30,7 +30,7 @@ annoeva version
 
 逻辑判断要点：
 
-- `info.xlsx` **0 字节视为上传中**，不会触发分析（C18）。
+- `info.xlsx` **只检测存在性**，不解析内容；不需要信息搜集表的项目 `touch info/info.xlsx` 即可（v2.3.1 起 0 字节占位文件也算就位）。
 - `GO.sign` 必须在**数据完整就位后**再创建；系统只检测存在性。
 - 三个子目录缺任何一个，项目停在 `dirstat=N`；交互式执行时会打印缺失目录（cron 里不打印，避免每 18 分钟一封邮件）。
 

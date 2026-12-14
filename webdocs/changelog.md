@@ -1,5 +1,11 @@
 # 更新日志
 
+## v2.3.1（2026-12-10）
+
+- **`info.xlsx` 只判存在性**：去掉 v2.1.0 引入的 `getsize > 0` 门槛（C18）。annoeva 从不解析该表（读取由 autoconf 负责），不需要信息搜集表的项目现在 `touch info/info.xlsx` 即可被扫到，0 字节占位文件算就位。
+- 保留 D7 的 `try/except OSError`：`isfile` 与 `rm`+重传竞争时不抛异常、不跳过该项目本轮其余阶段。
+- 代价（已知并接受）：半截上传可能先判 `info=Y` → autoconf 失败 → 走既有 `err` 无限重试自愈，无需人工。
+
 ## v2.3.0（2026-12-10）
 
 - **rerun sign 契约**：不加 `-a` 时，`work.sh.sign` 存在 → 直接判 `done`（etime=sign mtime），不 kill、不触发 kill_hook、不删日志、不重跑；支持操作员交接班时人为创建 sign。sign 不存在 → 原重置路径（只删 `.o/.e`）。`-a` 保持全量重置且仍删 `.sign/.o/.e`。详见 [rerun](commands/rerun.md)。

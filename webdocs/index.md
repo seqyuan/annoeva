@@ -55,4 +55,4 @@ annoeva stat -p XS05KF23080-21   # 单项目详情 + 错误日志尾部
 
 ## 版本
 
-当前文档对应 `v2.3.0`（含 rerun sign 契约）。历史变更见 [更新日志](changelog.md)。
+当前文档对应 `v2.3.1`。历史变更见 [更新日志](changelog.md)。

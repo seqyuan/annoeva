@@ -12,7 +12,7 @@
 | `ptype` | 产品类型，决定调用哪个 autoconf 程序 | `scrna` / `atac` / … |
 | `workdir` | 项目工作目录（入库时规范化为绝对路径，UNIQUE 索引防同目录双项目） | |
 | `dirstat` | info/ Filter/ Analysis/ 三目录齐备 | `Y` / `N` |
-| `info` | info/info.xlsx 存在且 >0 字节 | `Y` / `N` |
+| `info` | info/info.xlsx 存在（不校验内容，0 字节占位也算） | `Y` / `N` |
 | `data` | Filter/GO.sign 存在 | `Y` / `N` |
 | `autoconf` | 自动配置状态 | `N` / `running` / `Y` / `err` |
 | `conf_stde` | autoconf 错误日志路径 | |
